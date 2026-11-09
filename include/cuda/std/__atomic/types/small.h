@@ -157,22 +157,20 @@ _CCCL_HOST_DEVICE_API bool __atomic_compare_exchange_weak_dispatch(
 {
   using _Tp            = __atomic_underlying_t<_Sto>;
   auto __temp_expected = __atomic_small_to_32(*__expected);
-  auto const __ret     = __atomic_compare_exchange_weak_dispatch(
-    &__a->__a_value, &__temp_expected, __atomic_small_to_32(__value), __success, __failure, _Sco{});
-  auto const __actual   = __atomic_small_from_32<_Tp>(__temp_expected);
-  constexpr auto __mask = static_cast<decltype(__temp_expected)>((1u << (8 * sizeof(_Tp))) - 1);
-  if (!__ret)
+  auto const __desired = __atomic_small_to_32(__value);
+  // The proxy bits above _Tp are not part of the value: fetch_add and fetch_sub carry and borrow into them.
+  // Retry with the observed proxy word while its _Tp value still equals *__expected.
+  while (!__atomic_compare_exchange_weak_dispatch(
+    &__a->__a_value, &__temp_expected, __desired, __success, __failure, _Sco{}))
   {
-    if (0 == __atomic_memcmp(&__actual, __expected, sizeof(_Tp)))
-    {
-      __atomic_fetch_and_dispatch(&__a->__a_value, __mask, memory_order_relaxed, _Sco{});
-    }
-    else
+    auto const __actual = __atomic_small_from_32<_Tp>(__temp_expected);
+    if (0 != __atomic_memcmp(&__actual, __expected, sizeof(_Tp)))
     {
       *__expected = __actual;
+      return false;
     }
   }
-  return __ret;
+  return true;
 }
 
 template <typename _Sto, typename _Up, typename _Sco, __atomic_storage_is_small<_Sto> = 0>
@@ -239,14 +237,43 @@ _CCCL_HOST_DEVICE_API auto __atomic_fetch_xor_dispatch(_Sto* __a, _Up __pattern,
     __atomic_fetch_xor_dispatch(&__a->__a_value, __atomic_small_to_32(__pattern), __order, _Sco{}));
 }
 
+// The proxy bits above _Tp are not part of the value (fetch_add and fetch_sub carry and borrow into them), so
+// fetch_max and fetch_min compare _Tp values in a compare-exchange loop on the proxy word. When the value does not
+// change, an order that releases still writes the word back, so the call is a read-modify-write with that order;
+// relaxed, consume and acquire return after a load with that order.
+_CCCL_HOST_DEVICE_API constexpr bool __atomic_small_minmax_must_store(memory_order __order)
+{
+  return __order == memory_order_release || __order == memory_order_acq_rel || __order == memory_order_seq_cst;
+}
+
 template <typename _Sto, typename _Up, typename _Sco, __atomic_storage_is_small<_Sto> = 0>
 _CCCL_HOST_DEVICE_API auto __atomic_fetch_max_dispatch(_Sto* __a, _Up __val, memory_order __order, _Sco = {})
   -> __atomic_underlying_t<_Sto>
 {
   static_assert(is_floating_point_v<__atomic_underlying_t<_Sto>> || is_integral_v<__atomic_underlying_t<_Sto>>);
-  using _Tp = __atomic_underlying_t<_Sto>;
-  return __atomic_small_from_32<_Tp>(
-    __atomic_fetch_max_dispatch(&__a->__a_value, __atomic_small_to_32(__val), __order, _Sco{}));
+  using _Tp          = __atomic_underlying_t<_Sto>;
+  const _Tp __v      = static_cast<_Tp>(__val);
+  const bool __store = __atomic_small_minmax_must_store(__order);
+  auto __old         = __atomic_load_dispatch(&__a->__a_value, __store ? memory_order_relaxed : __order, _Sco{});
+  while (true)
+  {
+    const _Tp __cur     = __atomic_small_from_32<_Tp>(__old);
+    const bool __change = __cur < __v;
+    if (!__change && !__store)
+    {
+      return __cur;
+    }
+    if (__atomic_compare_exchange_weak_dispatch(
+          &__a->__a_value,
+          &__old,
+          __change ? __atomic_small_to_32(__v) : __old,
+          __order,
+          __store ? memory_order_relaxed : __order,
+          _Sco{}))
+    {
+      return __cur;
+    }
+  }
 }
 
 template <typename _Sto, typename _Up, typename _Sco, __atomic_storage_is_small<_Sto> = 0>
@@ -254,9 +281,29 @@ _CCCL_HOST_DEVICE_API auto __atomic_fetch_min_dispatch(_Sto* __a, _Up __val, mem
   -> __atomic_underlying_t<_Sto>
 {
   static_assert(is_floating_point_v<__atomic_underlying_t<_Sto>> || is_integral_v<__atomic_underlying_t<_Sto>>);
-  using _Tp = __atomic_underlying_t<_Sto>;
-  return __atomic_small_from_32<_Tp>(
-    __atomic_fetch_min_dispatch(&__a->__a_value, __atomic_small_to_32(__val), __order, _Sco{}));
+  using _Tp          = __atomic_underlying_t<_Sto>;
+  const _Tp __v      = static_cast<_Tp>(__val);
+  const bool __store = __atomic_small_minmax_must_store(__order);
+  auto __old         = __atomic_load_dispatch(&__a->__a_value, __store ? memory_order_relaxed : __order, _Sco{});
+  while (true)
+  {
+    const _Tp __cur     = __atomic_small_from_32<_Tp>(__old);
+    const bool __change = __v < __cur;
+    if (!__change && !__store)
+    {
+      return __cur;
+    }
+    if (__atomic_compare_exchange_weak_dispatch(
+          &__a->__a_value,
+          &__old,
+          __change ? __atomic_small_to_32(__v) : __old,
+          __order,
+          __store ? memory_order_relaxed : __order,
+          _Sco{}))
+    {
+      return __cur;
+    }
+  }
 }
 
 _CCCL_END_NAMESPACE_CUDA_STD

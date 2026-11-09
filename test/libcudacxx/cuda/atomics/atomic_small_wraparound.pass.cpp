@@ -1,0 +1,111 @@
+//===----------------------------------------------------------------------===//
+//
+// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+// See https://llvm.org/LICENSE.txt for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+//===----------------------------------------------------------------------===//
+//
+// UNSUPPORTED: libcpp-has-no-threads, pre-sm-60
+// UNSUPPORTED: windows && pre-sm-70
+
+// <cuda/atomic>
+
+// cuda::atomic<T> with an 8- or 16-bit T keeps the value in a 32-bit word. fetch_add and fetch_sub carry and borrow
+// into the bits above T; the operations that follow must still act on the T value only.
+
+#include <cuda/atomic>
+#include <cuda/std/cassert>
+#include <cuda/std/limits>
+
+#include "cuda_space_selector.h"
+#include "test_macros.h"
+
+template <class T, template <typename, typename> class Selector>
+TEST_FUNC void test()
+{
+  using A = cuda::atomic<T, cuda::thread_scope_device>;
+
+  // carry out of the top bit, then max
+  {
+    Selector<A, constructor_initializer> sel;
+    A& a = *sel.construct(T(-1));
+    a.fetch_add(T(1));
+    assert(a.load() == T(0));
+    assert(a.fetch_max(T(5)) == T(0));
+    assert(a.load() == T(5));
+  }
+  // carry out of the top bit, then min against a larger value
+  {
+    Selector<A, constructor_initializer> sel;
+    A& a = *sel.construct(T(-1));
+    a.fetch_add(T(1));
+    assert(a.fetch_min(T(5)) == T(0));
+    assert(a.load() == T(0));
+  }
+  // overflow of the maximum, then max against 0
+  {
+    Selector<A, constructor_initializer> sel;
+    A& a = *sel.construct(cuda::std::numeric_limits<T>::max());
+    a.fetch_add(T(1));
+    const T v = a.load();
+    assert(a.fetch_max(T(0)) == v);
+    assert(a.load() == (v > T(0) ? v : T(0)));
+  }
+  // borrow below 0, then max and min
+  {
+    Selector<A, constructor_initializer> sel;
+    A& a = *sel.construct(T(0));
+    a.fetch_sub(T(1));
+    assert(a.load() == T(-1));
+    assert(a.fetch_max(T(5)) == T(-1));
+    assert(a.load() == (T(-1) > T(5) ? T(-1) : T(5)));
+    a.store(T(0));
+    a.fetch_sub(T(1));
+    assert(a.fetch_min(T(5)) == T(-1));
+    assert(a.load() == (T(-1) < T(5) ? T(-1) : T(5)));
+  }
+  // carry, then compare-exchange against the value
+  {
+    Selector<A, constructor_initializer> sel;
+    A& a = *sel.construct(T(-1));
+    a.fetch_add(T(1));
+    T e = T(0);
+    assert(a.compare_exchange_strong(e, T(7)));
+    assert(a.load() == T(7));
+    e = T(1);
+    assert(!a.compare_exchange_strong(e, T(9)));
+    assert(e == T(7));
+    a.fetch_add(T(-7));
+    a.fetch_add(T(-1));
+    a.fetch_add(T(1));
+    e = T(0);
+    while (!a.compare_exchange_weak(e, T(3)))
+    {
+      assert(e == T(0));
+    }
+    assert(a.load() == T(3));
+  }
+}
+
+template <template <typename, typename> class Selector>
+TEST_FUNC void test_all()
+{
+  test<char, Selector>();
+  test<signed char, Selector>();
+  test<unsigned char, Selector>();
+  test<short, Selector>();
+  test<unsigned short, Selector>();
+}
+
+int main(int, char**)
+{
+  NV_DISPATCH_TARGET(NV_IS_HOST,
+                     (test_all<local_memory_selector>();),
+                     NV_PROVIDES_SM_70,
+                     (test_all<local_memory_selector>();))
+
+  NV_IF_TARGET(NV_IS_DEVICE, (test_all<shared_memory_selector>(); test_all<global_memory_selector>();))
+
+  return 0;
+}
