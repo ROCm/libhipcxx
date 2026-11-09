@@ -196,8 +196,4 @@ TEST_FUNC constexpr bool unused(T&&...)
   return true;
 }
 
-// NOTE(HIP/AMD): LIBHIPCXX_SUPPORTS_MANAGED_MEMORY_ATOMIC_FETCH now lives in
-// <libhipcxx/__amd/amd_utils.h> (included above) so the library and the
-// test suite share one arch-support definition.
-
 #endif // SUPPORT_TEST_MACROS_HPP
