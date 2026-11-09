@@ -131,6 +131,17 @@ _CCCL_DIAG_SUPPRESS_CLANG("-Whip-deprecated-builtins")
 #  endif
 #endif
 
+// NOTE(HIP/AMD): clang assumes by default that an atomic never accesses
+// fine-grained or remote memory, and emits the native read-modify-write
+// instruction. Some targets cannot apply that instruction to fine-grained
+// host memory: over PCIe it is a NOP that returns 0 (MI200 max/min/bitwise
+// and FP64), or it only has device scope (MI300 and MI350 at system scope).
+// The attribute lifts the assumption for the statement it is on, so the
+// backend emits a compare-and-swap loop wherever the target and scope need
+// one, and keeps the native instruction elsewhere. It must be on the
+// statement holding the builtin; it does not reach callees.
+#define _LIBCUDACXX_HIP_ATOMIC_FINE_GRAINED [[clang::atomic(fine_grained_memory, remote_memory)]]
+
 _CCCL_BEGIN_NAMESPACE_CUDA_STD
 )XXX",
              generator_rel);
@@ -237,7 +248,7 @@ inline void FormatHipScope(std::ostream& out,
 [[nodiscard]] static inline _CCCL_DEVICE _Type __atomic_fetch_{op}_cuda(volatile _Type *__ptr, _Type __val, int __memorder, {scope_tag}) {{
     _Type __ret;
     if (__cuda_fetch_{op}_weak_if_local(__ptr, __val, &__ret)) return __ret;
-    return __hip_atomic_fetch_{op}(__ptr, __val, __memorder, {scope_macro});
+    _LIBCUDACXX_HIP_ATOMIC_FINE_GRAINED {{ return __hip_atomic_fetch_{op}(__ptr, __val, __memorder, {scope_macro}); }}
 }}
 {pp_close})XXX",
                                   fmt::arg("tmpl", tmpl),
@@ -255,7 +266,7 @@ inline void FormatHipScope(std::ostream& out,
   const std::string ptr_fetch_sub = has_ptr_fetch_sub
                                     ? fmt::format(R"XXX(template<class _Type>
 [[nodiscard]] static inline _CCCL_DEVICE _Type* __atomic_fetch_sub_cuda(_Type *volatile *__ptr, ptrdiff_t __val, int __memorder, {0}) {{
-    return __hip_atomic_fetch_add(__ptr, -__val, __memorder, {1});
+    _LIBCUDACXX_HIP_ATOMIC_FINE_GRAINED {{ return __hip_atomic_fetch_add(__ptr, -__val, __memorder, {1}); }}
 }}
 )XXX",
                                                   scope_tag,
@@ -322,12 +333,12 @@ template<class _Type, typename ::cuda::std::enable_if<!::cuda::std::is_floating_
 [[nodiscard]] static inline _CCCL_DEVICE _Type __atomic_fetch_sub_cuda(volatile _Type *__ptr, _Type __val, int __memorder, {scope_tag}) {{
     _Type __ret;
     if (__cuda_fetch_sub_weak_if_local(__ptr, __val, &__ret)) return __ret;
-    return __hip_atomic_fetch_add(__ptr, -__val, __memorder, {scope_macro});
+    _LIBCUDACXX_HIP_ATOMIC_FINE_GRAINED {{ return __hip_atomic_fetch_add(__ptr, -__val, __memorder, {scope_macro}); }}
 }}
 
 template<class _Type>
 [[nodiscard]] static inline _CCCL_DEVICE _Type* __atomic_fetch_add_cuda(_Type *volatile *__ptr, ptrdiff_t __val, int __memorder, {scope_tag}) {{
-    return __hip_atomic_fetch_add(__ptr, __val, __memorder, {scope_macro});
+    _LIBCUDACXX_HIP_ATOMIC_FINE_GRAINED {{ return __hip_atomic_fetch_add(__ptr, __val, __memorder, {scope_macro}); }}
 }}
 {ptr_fetch_sub})XXX",
              fmt::arg("scope_tag", scope_tag),
