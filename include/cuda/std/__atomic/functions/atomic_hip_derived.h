@@ -218,13 +218,17 @@ template<typename _Tp, typename _Up, typename _Sco>
 
 // NOTE(HIP/AMD): fetch_min / fetch_max keep their per-op CAS-loop
 // implementation rather than going through __atomic_fetch_update_cuda
-// because they carry a load-bearing OPTIMIZATION: the loop only
-// CASes when the proposed value would actually change the stored
-// value (the `while(__desired == __val && ...)` guard). For a hot
-// max/min loop converging on a stable best value, this avoids a
-// CAS per iteration once the stored value is already <= / >= the
-// proposed value. The generic adapter would always CAS, even when
-// no change is needed, so folding these in would be a (small but
+// because they carry a load-bearing OPTIMIZATION: for relaxed, consume
+// and acquire, the loop only CASes when the proposed value would
+// actually change the stored value. For a hot max/min loop converging
+// on a stable best value, this avoids a CAS per iteration once the
+// stored value is already <= / >= the proposed value. The early exit
+// is a load, so it must carry the requested order. release, acq_rel
+// and seq_cst must always end in a successful CAS (writing back the
+// value read if it does not change): a load cannot release or take
+// part in the modification order. Only that CAS returns, so their
+// failure order is relaxed. The generic adapter would always
+// CAS, even for acquire, so folding these in would be a (small but
 // measurable) perf regression on min/max heavy workloads.
 //
 // Like fetch_and/or/xor above, the native __hip_atomic_fetch_max/min is
@@ -238,14 +242,22 @@ template<typename _Tp, typename _Up, typename _Sco>
 // Plain '#if' (see fetch_and/or/xor above) rather than enable_if, since the
 // condition is not _Tp-dependent.
 #if !_LIBCUDACXX_HIP_ATOMIC_FETCH_NATIVE_SAFE
+_CCCL_HOST_DEVICE constexpr bool __atomic_minmax_must_store_cuda(int __memorder) noexcept {
+    return __memorder == __ATOMIC_RELEASE || __memorder == __ATOMIC_ACQ_REL || __memorder == __ATOMIC_SEQ_CST;
+}
+
 template<typename _Tp, typename _Up, typename _Sco>
 [[nodiscard]] _Tp _CCCL_HOST_DEVICE __atomic_fetch_max_cuda(_Tp volatile *__ptr, _Up __val, int __memorder, _Sco __s) noexcept {
-    _Tp __expected = __atomic_load_n_cuda(__ptr, __ATOMIC_RELAXED, __s);
+    const bool __store = __atomic_minmax_must_store_cuda(__memorder);
+    _Tp __expected = __atomic_load_n_cuda(__ptr, __store ? __ATOMIC_RELAXED : __memorder, __s);
     _Tp __desired = __expected > __val ? __expected : __val;
+    bool __change = __desired == __val;
 
-    while(__desired == __val &&
-            !__atomic_compare_exchange_cuda(__ptr, &__expected, __desired, true, __memorder, __memorder, __s)) {
+    while((__store || __change) &&
+            !__atomic_compare_exchange_cuda(__ptr, &__expected, __change ? __desired : __expected, true,
+                                            __memorder, __store ? __ATOMIC_RELAXED : __memorder, __s)) {
         __desired = __expected > __val ? __expected : __val;
+        __change = __desired == __val;
     }
 
     return __expected;
@@ -253,12 +265,16 @@ template<typename _Tp, typename _Up, typename _Sco>
 
 template<typename _Tp, typename _Up, typename _Sco>
 [[nodiscard]] _Tp _CCCL_HOST_DEVICE __atomic_fetch_min_cuda(_Tp volatile *__ptr, _Up __val, int __memorder, _Sco __s) noexcept {
-    _Tp __expected = __atomic_load_n_cuda(__ptr, __ATOMIC_RELAXED, __s);
+    const bool __store = __atomic_minmax_must_store_cuda(__memorder);
+    _Tp __expected = __atomic_load_n_cuda(__ptr, __store ? __ATOMIC_RELAXED : __memorder, __s);
     _Tp __desired = __expected < __val ? __expected : __val;
+    bool __change = __desired == __val;
 
-    while(__desired == __val &&
-            !__atomic_compare_exchange_cuda(__ptr, &__expected, __desired, true, __memorder, __memorder, __s)) {
+    while((__store || __change) &&
+            !__atomic_compare_exchange_cuda(__ptr, &__expected, __change ? __desired : __expected, true,
+                                            __memorder, __store ? __ATOMIC_RELAXED : __memorder, __s)) {
         __desired = __expected < __val ? __expected : __val;
+        __change = __desired == __val;
     }
 
     return __expected;
