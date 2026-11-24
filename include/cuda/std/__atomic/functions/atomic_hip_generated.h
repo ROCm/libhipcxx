@@ -138,6 +138,34 @@ inline constexpr bool __atomic_hip_minmax_cas_system_v =
 
 _CCCL_BEGIN_NAMESPACE_CUDA_STD
 
+// NOTE(HIP/AMD): whether storing __val changes __cur under fetch_max / fetch_min,
+// for the library CAS loops below. Integers: __cur < __val (max), __val < __cur
+// (min). Floating point follows the native fmax / fmin instruction: a NaN
+// operand is ignored, a NaN stored value is replaced, and -0 orders below +0,
+// so +0 replaces a stored -0 for max and -0 replaces a stored +0 for min. Equal
+// values of the same sign are left alone, so the loop does not write them back.
+template <class _Type>
+static inline _CCCL_DEVICE bool __atomic_hip_fetch_max_changes(_Type __cur, _Type __val) {
+    if constexpr (::cuda::std::is_floating_point<_Type>::value) {
+        return __val == __val
+            && (__cur < __val || !(__cur == __cur)
+                || (__cur == __val && __builtin_signbit(__cur) && !__builtin_signbit(__val)));
+    } else {
+        return __cur < __val;
+    }
+}
+
+template <class _Type>
+static inline _CCCL_DEVICE bool __atomic_hip_fetch_min_changes(_Type __cur, _Type __val) {
+    if constexpr (::cuda::std::is_floating_point<_Type>::value) {
+        return __val == __val
+            && (__val < __cur || !(__cur == __cur)
+                || (__cur == __val && !__builtin_signbit(__cur) && __builtin_signbit(__val)));
+    } else {
+        return __val < __cur;
+    }
+}
+
 static inline _CCCL_DEVICE void __atomic_thread_fence_cuda([[maybe_unused]] int __memorder, __thread_scope_block_tag) {
     __threadfence_block();
 }
@@ -224,11 +252,11 @@ template<class _Type>
         const bool __store = __memorder >= __ATOMIC_RELEASE;
         _Type __expected;
         __atomic_load_cuda(__ptr, __expected, __store ? __ATOMIC_RELAXED : __memorder, __thread_scope_block_tag{});
-        bool __change = __expected < __val || (::cuda::std::is_floating_point<_Type>::value && !(__expected == __expected));
+        bool __change = __atomic_hip_fetch_max_changes(__expected, __val);
         while ((__store || __change)
                && !__atomic_compare_exchange_cuda(__ptr, &__expected, __change ? __val : __expected, true, __memorder,
                                                   __store ? __ATOMIC_RELAXED : __memorder, __thread_scope_block_tag{})) {
-            __change = __expected < __val || (::cuda::std::is_floating_point<_Type>::value && !(__expected == __expected));
+            __change = __atomic_hip_fetch_max_changes(__expected, __val);
         }
         return __expected;
     }
@@ -243,11 +271,11 @@ template<class _Type>
         const bool __store = __memorder >= __ATOMIC_RELEASE;
         _Type __expected;
         __atomic_load_cuda(__ptr, __expected, __store ? __ATOMIC_RELAXED : __memorder, __thread_scope_block_tag{});
-        bool __change = __expected > __val || (::cuda::std::is_floating_point<_Type>::value && !(__expected == __expected));
+        bool __change = __atomic_hip_fetch_min_changes(__expected, __val);
         while ((__store || __change)
                && !__atomic_compare_exchange_cuda(__ptr, &__expected, __change ? __val : __expected, true, __memorder,
                                                   __store ? __ATOMIC_RELAXED : __memorder, __thread_scope_block_tag{})) {
-            __change = __expected > __val || (::cuda::std::is_floating_point<_Type>::value && !(__expected == __expected));
+            __change = __atomic_hip_fetch_min_changes(__expected, __val);
         }
         return __expected;
     }
@@ -431,11 +459,11 @@ template<class _Type>
         const bool __store = __memorder >= __ATOMIC_RELEASE;
         _Type __expected;
         __atomic_load_cuda(__ptr, __expected, __store ? __ATOMIC_RELAXED : __memorder, __thread_scope_device_tag{});
-        bool __change = __expected < __val || (::cuda::std::is_floating_point<_Type>::value && !(__expected == __expected));
+        bool __change = __atomic_hip_fetch_max_changes(__expected, __val);
         while ((__store || __change)
                && !__atomic_compare_exchange_cuda(__ptr, &__expected, __change ? __val : __expected, true, __memorder,
                                                   __store ? __ATOMIC_RELAXED : __memorder, __thread_scope_device_tag{})) {
-            __change = __expected < __val || (::cuda::std::is_floating_point<_Type>::value && !(__expected == __expected));
+            __change = __atomic_hip_fetch_max_changes(__expected, __val);
         }
         return __expected;
     }
@@ -450,11 +478,11 @@ template<class _Type>
         const bool __store = __memorder >= __ATOMIC_RELEASE;
         _Type __expected;
         __atomic_load_cuda(__ptr, __expected, __store ? __ATOMIC_RELAXED : __memorder, __thread_scope_device_tag{});
-        bool __change = __expected > __val || (::cuda::std::is_floating_point<_Type>::value && !(__expected == __expected));
+        bool __change = __atomic_hip_fetch_min_changes(__expected, __val);
         while ((__store || __change)
                && !__atomic_compare_exchange_cuda(__ptr, &__expected, __change ? __val : __expected, true, __memorder,
                                                   __store ? __ATOMIC_RELAXED : __memorder, __thread_scope_device_tag{})) {
-            __change = __expected > __val || (::cuda::std::is_floating_point<_Type>::value && !(__expected == __expected));
+            __change = __atomic_hip_fetch_min_changes(__expected, __val);
         }
         return __expected;
     }
@@ -566,11 +594,11 @@ template<class _Type>
         const bool __store = __memorder >= __ATOMIC_RELEASE;
         _Type __expected;
         __atomic_load_cuda(__ptr, __expected, __store ? __ATOMIC_RELAXED : __memorder, __thread_scope_system_tag{});
-        bool __change = __expected < __val || (::cuda::std::is_floating_point<_Type>::value && !(__expected == __expected));
+        bool __change = __atomic_hip_fetch_max_changes(__expected, __val);
         while ((__store || __change)
                && !__atomic_compare_exchange_cuda(__ptr, &__expected, __change ? __val : __expected, true, __memorder,
                                                   __store ? __ATOMIC_RELAXED : __memorder, __thread_scope_system_tag{})) {
-            __change = __expected < __val || (::cuda::std::is_floating_point<_Type>::value && !(__expected == __expected));
+            __change = __atomic_hip_fetch_max_changes(__expected, __val);
         }
         return __expected;
     }
@@ -585,11 +613,11 @@ template<class _Type>
         const bool __store = __memorder >= __ATOMIC_RELEASE;
         _Type __expected;
         __atomic_load_cuda(__ptr, __expected, __store ? __ATOMIC_RELAXED : __memorder, __thread_scope_system_tag{});
-        bool __change = __expected > __val || (::cuda::std::is_floating_point<_Type>::value && !(__expected == __expected));
+        bool __change = __atomic_hip_fetch_min_changes(__expected, __val);
         while ((__store || __change)
                && !__atomic_compare_exchange_cuda(__ptr, &__expected, __change ? __val : __expected, true, __memorder,
                                                   __store ? __ATOMIC_RELAXED : __memorder, __thread_scope_system_tag{})) {
-            __change = __expected > __val || (::cuda::std::is_floating_point<_Type>::value && !(__expected == __expected));
+            __change = __atomic_hip_fetch_min_changes(__expected, __val);
         }
         return __expected;
     }

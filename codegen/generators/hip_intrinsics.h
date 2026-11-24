@@ -324,6 +324,34 @@ _CCCL_DIAG_SUPPRESS_CLANG("-Whip-deprecated-builtins")
   FormatHipLoweringTable(out);
   out << R"XXX(
 _CCCL_BEGIN_NAMESPACE_CUDA_STD
+
+// NOTE(HIP/AMD): whether storing __val changes __cur under fetch_max / fetch_min,
+// for the library CAS loops below. Integers: __cur < __val (max), __val < __cur
+// (min). Floating point follows the native fmax / fmin instruction: a NaN
+// operand is ignored, a NaN stored value is replaced, and -0 orders below +0,
+// so +0 replaces a stored -0 for max and -0 replaces a stored +0 for min. Equal
+// values of the same sign are left alone, so the loop does not write them back.
+template <class _Type>
+static inline _CCCL_DEVICE bool __atomic_hip_fetch_max_changes(_Type __cur, _Type __val) {
+    if constexpr (::cuda::std::is_floating_point<_Type>::value) {
+        return __val == __val
+            && (__cur < __val || !(__cur == __cur)
+                || (__cur == __val && __builtin_signbit(__cur) && !__builtin_signbit(__val)));
+    } else {
+        return __cur < __val;
+    }
+}
+
+template <class _Type>
+static inline _CCCL_DEVICE bool __atomic_hip_fetch_min_changes(_Type __cur, _Type __val) {
+    if constexpr (::cuda::std::is_floating_point<_Type>::value) {
+        return __val == __val
+            && (__val < __cur || !(__cur == __cur)
+                || (__cur == __val && !__builtin_signbit(__cur) && __builtin_signbit(__val)));
+    } else {
+        return __val < __cur;
+    }
+}
 )XXX";
 }
 
@@ -401,30 +429,29 @@ inline void FormatHipScope(std::ostream& out,
     // load, which uses the requested order. release, acq_rel and seq_cst
     // always end in a successful CAS (writing the value back if it does not
     // change): a load can neither release nor join the modification order.
-    // Only that CAS returns, so its failure order is relaxed. Floating point:
-    // a NaN stored value is replaced, a NaN operand is ignored, and equal
-    // values (including -0 against +0) are left alone. Native targets keep the
-    // single atomic below.
+    // Only that CAS returns, so its failure order is relaxed. Floating point
+    // follows the native fmax / fmin instruction (see
+    // __atomic_hip_fetch_max_changes). Native targets keep the single atomic
+    // below.
     std::string cas_loop;
     if (std::string_view(op) == "max" || std::string_view(op) == "min")
     {
-      const char* better = std::string_view(op) == "max" ? "<" : ">";
-      cas_loop           = fmt::format(R"XXX(
+      cas_loop = fmt::format(R"XXX(
     if (__atomic_hip_minmax_cas_{scope_key}_v<_Type>) {{
         const bool __store = __memorder >= __ATOMIC_RELEASE;
         _Type __expected;
         __atomic_load_cuda(__ptr, __expected, __store ? __ATOMIC_RELAXED : __memorder, {scope_tag}{{}});
-        bool __change = __expected {better} __val || (::cuda::std::is_floating_point<_Type>::value && !(__expected == __expected));
+        bool __change = __atomic_hip_fetch_{op}_changes(__expected, __val);
         while ((__store || __change)
                && !__atomic_compare_exchange_cuda(__ptr, &__expected, __change ? __val : __expected, true, __memorder,
                                                   __store ? __ATOMIC_RELAXED : __memorder, {scope_tag}{{}})) {{
-            __change = __expected {better} __val || (::cuda::std::is_floating_point<_Type>::value && !(__expected == __expected));
+            __change = __atomic_hip_fetch_{op}_changes(__expected, __val);
         }}
         return __expected;
     }})XXX",
                                  fmt::arg("scope_key", scope_key),
                                  fmt::arg("scope_tag", scope_tag),
-                                 fmt::arg("better", better));
+                                 fmt::arg("op", op));
     }
     fetch_ops_body += fmt::format(R"XXX(
 template<class _Type>
