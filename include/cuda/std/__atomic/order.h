@@ -135,6 +135,15 @@ _CCCL_HOST_DEVICE_API constexpr int __atomic_failure_order_to_int(memory_order _
                         : (__order == memory_order_acq_rel ? __ATOMIC_ACQUIRE : __ATOMIC_CONSUME))));
 }
 
+// fetch_max/fetch_min are read-modify-writes even when the value does not change. relaxed, consume
+// and acquire may return after a load with that order. release, acq_rel and seq_cst must always end in
+// a successful compare-exchange, writing back the value read if it does not change, so the operation
+// is in the modification order with the requested order.
+_CCCL_HOST_DEVICE_API constexpr bool __atomic_minmax_must_store(memory_order __order)
+{
+  return __order == memory_order_release || __order == memory_order_acq_rel || __order == memory_order_seq_cst;
+}
+
 static_assert((is_same_v<underlying_type<memory_order>::type, __memory_order_underlying_t>),
               "unexpected underlying type for std::memory_order");
 

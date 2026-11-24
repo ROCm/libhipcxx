@@ -239,13 +239,8 @@ _CCCL_HOST_DEVICE_API auto __atomic_fetch_xor_dispatch(_Sto* __a, _Up __pattern,
 
 // The proxy bits above _Tp are not part of the value (fetch_add and fetch_sub carry and borrow into them), so
 // fetch_max and fetch_min compare _Tp values in a compare-exchange loop on the proxy word. When the value does not
-// change, an order that releases still writes the word back, so the call is a read-modify-write with that order;
-// relaxed, consume and acquire return after a load with that order.
-_CCCL_HOST_DEVICE_API constexpr bool __atomic_small_minmax_must_store(memory_order __order)
-{
-  return __order == memory_order_release || __order == memory_order_acq_rel || __order == memory_order_seq_cst;
-}
-
+// change, an order that releases still writes the word back (__atomic_minmax_must_store), so the call is a
+// read-modify-write with that order; relaxed, consume and acquire return after a load with that order.
 template <typename _Sto, typename _Up, typename _Sco, __atomic_storage_is_small<_Sto> = 0>
 _CCCL_HOST_DEVICE_API auto __atomic_fetch_max_dispatch(_Sto* __a, _Up __val, memory_order __order, _Sco = {})
   -> __atomic_underlying_t<_Sto>
@@ -253,7 +248,7 @@ _CCCL_HOST_DEVICE_API auto __atomic_fetch_max_dispatch(_Sto* __a, _Up __val, mem
   static_assert(is_floating_point_v<__atomic_underlying_t<_Sto>> || is_integral_v<__atomic_underlying_t<_Sto>>);
   using _Tp          = __atomic_underlying_t<_Sto>;
   const _Tp __v      = static_cast<_Tp>(__val);
-  const bool __store = __atomic_small_minmax_must_store(__order);
+  const bool __store = __atomic_minmax_must_store(__order);
   auto __old         = __atomic_load_dispatch(&__a->__a_value, __store ? memory_order_relaxed : __order, _Sco{});
   while (true)
   {
@@ -283,7 +278,7 @@ _CCCL_HOST_DEVICE_API auto __atomic_fetch_min_dispatch(_Sto* __a, _Up __val, mem
   static_assert(is_floating_point_v<__atomic_underlying_t<_Sto>> || is_integral_v<__atomic_underlying_t<_Sto>>);
   using _Tp          = __atomic_underlying_t<_Sto>;
   const _Tp __v      = static_cast<_Tp>(__val);
-  const bool __store = __atomic_small_minmax_must_store(__order);
+  const bool __store = __atomic_minmax_must_store(__order);
   auto __old         = __atomic_load_dispatch(&__a->__a_value, __store ? memory_order_relaxed : __order, _Sco{});
   while (true)
   {

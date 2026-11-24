@@ -218,16 +218,11 @@ inline remove_cv_t<_Tp> __atomic_fetch_xor_host(_Tp* __a, _Td __pattern, memory_
   return __atomic_fetch_xor(__a, __pattern, __atomic_order_to_int(__order));
 }
 
-// fetch_max/fetch_min are read-modify-writes even when the value does not change. relaxed, consume
-// and acquire may return after a load with that order. release, acq_rel and seq_cst must always end in
-// a successful compare-exchange, writing back the value read if it does not change, so the operation
-// is in the modification order with the requested order. Only that exchange returns, so their failure
-// order is relaxed. The value stored does not depend on the order (a NaN operand never replaces it).
-inline constexpr bool __atomic_minmax_must_store(memory_order __order)
-{
-  return __order == memory_order_release || __order == memory_order_acq_rel || __order == memory_order_seq_cst;
-}
-
+// fetch_max/fetch_min are read-modify-writes even when the value does not change (see
+// __atomic_minmax_must_store in <cuda/std/__atomic/order.h>). The releasing orders always end in a
+// successful compare-exchange, writing back the value read if it does not change. Only that exchange
+// returns, so their failure order is relaxed. The value stored does not depend on the order (a NaN
+// operand never replaces it).
 template <typename _Tp, typename _Td>
 inline remove_cv_t<_Tp> __atomic_fetch_max_host(_Tp* __a, _Td __val, memory_order __order)
 {
