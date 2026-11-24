@@ -20,9 +20,14 @@
 #    libcudacxx.atomics.codegen.install  (NV : copy into include/.../functions/)
 #    libcudacxx.atomics.codegen.hip      (HIP: produce atomic_hip_generated.h)
 #    libcudacxx.atomics.codegen.hip.install (HIP: copy into include/.../functions/)
+#    libcudacxx.atomics.codegen.hip.probe   (HIP: re-probe the compiler for which targets lower
+#                                            fetch_max/fetch_min to a CAS loop, rewrite
+#                                            generators/hip_atomic_lowering.txt)
+#    libcudacxx.atomics.codegen.hip.update  (HIP: .probe, then regenerate and install the header)
 ## Test targets:
 #    libcudacxx.test.atomics.codegen.diff       (NV  drift guard)
 #    libcudacxx.test.atomics.codegen.hip.diff   (HIP drift guard)
+#    libcudacxx.test.atomics.codegen.hip.lowering (HIP: lowering table matches the compiler)
 
 # NOTE(HIP/AMD): the parent CMakeLists.txt only pulls
 # 'cmake/CCCLGetDependencies.cmake' (which defines cccl_get_fmt()) inside the
@@ -105,6 +110,20 @@ set(
   "${CMAKE_CURRENT_SOURCE_DIR}/generators/atomic_hip_generated.license.txt"
 )
 
+# fetch_max / fetch_min early-exit table: which targets the backend lowers to a
+# compare-and-swap loop. Probed from the compiler's ISA (no macro or builtin
+# exposes the decision) by 'probe_hip_atomic_lowering.py' and committed, so the
+# header does not depend on the compiler used to regenerate it. 'FormatHip'
+# reads it via the HIP_ATOMIC_LOWERING_FILE env var.
+set(
+  atomic_hip_lowering_table
+  "${CMAKE_CURRENT_SOURCE_DIR}/generators/hip_atomic_lowering.txt"
+)
+set(
+  atomic_hip_lowering_probe
+  "${CMAKE_CURRENT_SOURCE_DIR}/probe_hip_atomic_lowering.py"
+)
+
 add_custom_target(
   libcudacxx.atomics.codegen.hip
   # gersemi: off
@@ -118,9 +137,11 @@ add_custom_target(
   COMMAND
     ${CMAKE_COMMAND} -E env
       LICENSE_FILE=${atomic_hip_generated_license}
+      HIP_ATOMIC_LOWERING_FILE=${atomic_hip_lowering_table}
     $<TARGET_FILE:codegen> --hip "${atomic_hip_generated_output}"
   # gersemi: on
   BYPRODUCTS "${atomic_hip_generated_output}"
+  DEPENDS "${atomic_hip_lowering_table}"
 )
 
 add_custom_target(
@@ -149,3 +170,64 @@ set_tests_properties(
   libcudacxx.test.atomics.codegen.hip.diff
   PROPERTIES REQUIRED_FILES "${atomic_hip_generated_output}"
 )
+
+# NOTE(HIP/AMD): the probe compiles a few tiny kernels per target with a HIP
+# compiler and reads the ISA, so it only exists when a Python interpreter and a
+# HIP compiler are available. Use '.probe' after adding a target or moving to a
+# new ROCm release, or '.update' to also regenerate and install the header.
+# Extra targets can be probed with
+#   cmake -E env ... python3 probe_hip_atomic_lowering.py --arch gfxNNNN
+find_program(LIBHIPCXX_PROBE_PYTHON NAMES python3 python)
+if (CMAKE_HIP_COMPILER)
+  set(_libhipcxx_probe_compiler "${CMAKE_HIP_COMPILER}")
+else()
+  find_program(
+    _libhipcxx_probe_compiler
+    NAMES hipcc
+    HINTS ENV ROCM_PATH /opt/rocm
+    PATH_SUFFIXES bin
+  )
+endif()
+
+if (LIBHIPCXX_PROBE_PYTHON AND _libhipcxx_probe_compiler)
+  add_custom_target(
+    libcudacxx.atomics.codegen.hip.probe
+    # gersemi: off
+    COMMAND
+      "${LIBHIPCXX_PROBE_PYTHON}" "${atomic_hip_lowering_probe}"
+        --compiler "${_libhipcxx_probe_compiler}"
+        --table "${atomic_hip_lowering_table}"
+    # gersemi: on
+    USES_TERMINAL
+  )
+
+  add_custom_target(
+    libcudacxx.atomics.codegen.hip.update
+    # gersemi: off
+    COMMAND
+      "${LIBHIPCXX_PROBE_PYTHON}" "${atomic_hip_lowering_probe}"
+        --compiler "${_libhipcxx_probe_compiler}"
+        --table "${atomic_hip_lowering_table}"
+    COMMAND
+      ${CMAKE_COMMAND} -E env
+        LICENSE_FILE=${atomic_hip_generated_license}
+        HIP_ATOMIC_LOWERING_FILE=${atomic_hip_lowering_table}
+      $<TARGET_FILE:codegen> --hip "${atomic_install_location}/atomic_hip_generated.h"
+    # gersemi: on
+    DEPENDS codegen
+    USES_TERMINAL
+  )
+
+  # Fails when the committed table no longer matches what the compiler emits
+  # (for example after a ROCm upgrade moves a target between CAS and native).
+  add_test(
+    NAME libcudacxx.test.atomics.codegen.hip.lowering
+    # gersemi: off
+    COMMAND
+      "${LIBHIPCXX_PROBE_PYTHON}" "${atomic_hip_lowering_probe}"
+        --check
+        --compiler "${_libhipcxx_probe_compiler}"
+        --table "${atomic_hip_lowering_table}"
+    # gersemi: on
+  )
+endif()
