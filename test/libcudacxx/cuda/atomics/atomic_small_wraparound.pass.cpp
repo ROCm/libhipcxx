@@ -65,6 +65,16 @@ TEST_FUNC void test()
     assert(a.fetch_min(T(5)) == T(-1));
     assert(a.load() == (T(-1) < T(5) ? T(-1) : T(5)));
   }
+  // overflow of the maximum, then compare-exchange against the wrapped value. For a signed T the proxy word keeps the
+  // carry in its upper bits, so comparing the whole word never matches and compare_exchange_strong spins forever
+  {
+    Selector<A, constructor_initializer> sel;
+    A& a = *sel.construct(cuda::std::numeric_limits<T>::max());
+    a.fetch_add(T(1));
+    T e = cuda::std::numeric_limits<T>::min();
+    assert(a.compare_exchange_strong(e, T(3)));
+    assert(a.load() == T(3));
+  }
   // carry, then compare-exchange against the value
   {
     Selector<A, constructor_initializer> sel;
