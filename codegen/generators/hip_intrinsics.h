@@ -417,22 +417,10 @@ inline void FormatHipScope(std::ostream& out,
     // instruction to fine-grained host memory (for example and/or/xor/max/min
     // and floating-point add on gfx90a, or system scope on gfx942).
     //
-    // fetch_max / fetch_min use a library compare-and-swap loop where the
-    // backend would emit a CAS loop itself (__atomic_hip_minmax_cas_<scope>_v,
-    // from the lowering table above). The backend's loop issues a cmpswap on
-    // every iteration, even when the stored value already satisfies the
-    // operation, which is up to ~50x slower than a load when many threads hit
-    // one address. This loop only exchanges when the value changes, and stops
-    // as soon as another thread has made the stored value sufficient. The CAS
-    // is the native compare-exchange, so it is correct on fine-grained memory
-    // on every target. relaxed, consume and acquire may return after the
-    // load, which uses the requested order. release, acq_rel and seq_cst
-    // always end in a successful CAS (writing the value back if it does not
-    // change): a load can neither release nor join the modification order.
-    // Only that CAS returns, so its failure order is relaxed. Floating point
-    // follows the native fmax / fmin instruction (see
-    // __atomic_hip_fetch_max_changes). Native targets keep the single atomic
-    // below.
+    // fetch_max / fetch_min: where the backend would emit a CAS loop, use a
+    // library loop instead (see the lowering table above). It exchanges only
+    // when the value changes. Release orders always end in a successful CAS,
+    // since a load cannot release. Native targets keep the builtin below.
     std::string cas_loop;
     if (std::string_view(op) == "max" || std::string_view(op) == "min")
     {
