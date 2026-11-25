@@ -80,185 +80,33 @@ inline void FormatHipEmitLicense(std::ostream& out)
 }
 
 // =============================================================================
-// fetch_max / fetch_min lowering table.
+// fetch_max / fetch_min library loop gate.
 //
 // Inside [[clang::atomic(fine_grained_memory, remote_memory)]] the backend
 // emits, per target and scope, either the native max/min instruction or a
 // compare-and-swap (CAS) loop. The backend's loop issues a cmpswap every
 // iteration, even when the stored value already satisfies the operation, so
-// the generated fetch_max/fetch_min use a library CAS loop that only exchanges
-// when the value changes, where the backend would emit a CAS loop anyway. No
-// macro or builtin exposes that backend decision, so it is probed from the ISA
-// by codegen/probe_hip_atomic_lowering.py and kept in
-// codegen/generators/hip_atomic_lowering.txt (path in the
-// HIP_ATOMIC_LOWERING_FILE env var, set by codegen/CMakeLists.txt).
+// on the targets that have no native max/min the generated fetch_max /
+// fetch_min use a library CAS loop that only exchanges when the value changes.
+// No macro or builtin exposes the backend decision, so the targets are listed
+// by hand. Newer targets have native atomics, and take the builtin.
 // =============================================================================
 
-struct HipLoweringRow
+inline void FormatHipMinMaxLoopGate(std::ostream& out)
 {
-  std::string arch;
-  // key: "<class>:<scope>", value: true if the backend emits a CAS loop.
-  std::map<std::string, bool> cas;
-};
-
-// Type classes and scopes, in the order used by the table file. Keep in sync
-// with TYPE_CLASSES / SCOPES in codegen/probe_hip_atomic_lowering.py.
-inline constexpr std::array<const char*, 4> kHipLoweringClasses = {"i32", "i64", "f32", "f64"};
-inline constexpr std::array<const char*, 3> kHipLoweringScopes  = {"block", "device", "system"};
-
-inline std::vector<HipLoweringRow> HipReadLoweringTable()
-{
-  const char* path = std::getenv("HIP_ATOMIC_LOWERING_FILE");
-  if (path == nullptr || *path == '\0')
-  {
-    fmt::print(stderr,
-               "FormatHipLoweringTable: HIP_ATOMIC_LOWERING_FILE env var must be set to the path of\n"
-               "  codegen/generators/hip_atomic_lowering.txt (already wired in codegen/CMakeLists.txt's\n"
-               "  libcudacxx.atomics.codegen.hip target).\n");
-    std::exit(2);
-  }
-  std::ifstream in(path);
-  if (!in.is_open())
-  {
-    fmt::print(stderr, "FormatHipLoweringTable: cannot open HIP_ATOMIC_LOWERING_FILE='{}'\n", path);
-    std::exit(2);
-  }
-  std::vector<HipLoweringRow> rows;
-  std::string line;
-  while (std::getline(in, line))
-  {
-    if (auto hash = line.find('#'); hash != std::string::npos)
-    {
-      line.resize(hash);
-    }
-    std::istringstream fields(line);
-    HipLoweringRow row;
-    if (!(fields >> row.arch))
-    {
-      continue;
-    }
-    std::string column;
-    while (fields >> column)
-    {
-      // "<class>:<block>,<device>,<system>"
-      const auto colon = column.find(':');
-      if (colon == std::string::npos)
-      {
-        fmt::print(stderr, "FormatHipLoweringTable: malformed column '{}' for {}\n", column, row.arch);
-        std::exit(2);
-      }
-      const std::string cls = column.substr(0, colon);
-      std::istringstream values(column.substr(colon + 1));
-      std::string value;
-      for (const char* scope : kHipLoweringScopes)
-      {
-        if (!std::getline(values, value, ',') || (value != "cas" && value != "native"))
-        {
-          fmt::print(stderr, "FormatHipLoweringTable: bad value in '{}' for {}\n", column, row.arch);
-          std::exit(2);
-        }
-        row.cas[cls + ":" + scope] = (value == "cas");
-      }
-    }
-    rows.push_back(std::move(row));
-  }
-  return rows;
-}
-
-inline void FormatHipLoweringTable(std::ostream& out)
-{
-  const auto rows = HipReadLoweringTable();
-
-  // Pack a row into a bit mask: bit (class_index * 3 + scope_index) is set if
-  // the backend emits a CAS loop for that class and scope.
-  const auto mask_of = [](const HipLoweringRow& row) {
-    unsigned mask = 0;
-    for (std::size_t c = 0; c < kHipLoweringClasses.size(); ++c)
-    {
-      for (std::size_t s = 0; s < kHipLoweringScopes.size(); ++s)
-      {
-        if (row.cas.at(std::string(kHipLoweringClasses[c]) + ":" + kHipLoweringScopes[s]))
-        {
-          mask |= 1u << (c * kHipLoweringScopes.size() + s);
-        }
-      }
-    }
-    return mask;
-  };
-
-  // Group the targets with the same mask so that the header stays a handful
-  // of #if branches instead of one per target. Targets that never use a CAS
-  // loop (mask 0) need no branch: they take the #else.
-  std::map<unsigned, std::vector<std::string>> groups;
-  for (const auto& row : rows)
-  {
-    if (const unsigned mask = mask_of(row); mask != 0)
-    {
-      groups[mask].push_back(row.arch);
-    }
-  }
-
-  fmt::print(out, R"XXX(
-// NOTE(HIP/AMD): how the backend lowers fetch_max / fetch_min above, per target,
-// type and scope: a set bit means it emits a compare-and-swap loop (the library
-// loop replaces it), a clear bit the native instruction. Bit (class * 3 + scope), classes i32, i64, f32, f64
-// and scopes block, device, system. Targets that are not listed get 0 (the
-// native builtin is used). Generated from codegen/generators/hip_atomic_lowering.txt,
-// which codegen/probe_hip_atomic_lowering.py derives from the compiler's ISA.
-)XXX");
-
-  bool first = true;
-  for (const auto& [mask, archs] : groups)
-  {
-    std::string condition;
-    std::string summary;
-    for (const auto& arch : archs)
-    {
-      condition += condition.empty() ? "defined(__" : " || \\\n    defined(__";
-      condition += arch + "__)";
-      summary += (summary.empty() ? "" : ", ") + arch;
-    }
-    std::string detail;
-    for (std::size_t c = 0; c < kHipLoweringClasses.size(); ++c)
-    {
-      std::string scopes;
-      for (std::size_t s = 0; s < kHipLoweringScopes.size(); ++s)
-      {
-        if (mask & (1u << (c * kHipLoweringScopes.size() + s)))
-        {
-          scopes += std::string(scopes.empty() ? "" : "/") + kHipLoweringScopes[s];
-        }
-      }
-      detail += fmt::format("{}{}:{}", detail.empty() ? "" : " ", kHipLoweringClasses[c], scopes.empty() ? "-" : scopes);
-    }
-    fmt::print(out, "// CAS loop for {}\n// on: {}\n", detail, summary);
-    fmt::print(out, "#{} {}\n#  define _LIBCUDACXX_HIP_MINMAX_CAS_MASK 0x{:03x}\n", first ? "if" : "elif", condition, mask);
-    first = false;
-  }
-  if (first)
-  {
-    fmt::print(out, "#define _LIBCUDACXX_HIP_MINMAX_CAS_MASK 0\n");
-  }
-  else
-  {
-    fmt::print(out, "#else\n#  define _LIBCUDACXX_HIP_MINMAX_CAS_MASK 0\n#endif\n");
-  }
-
-  // One variable template per scope, selecting the mask bit for _Type. 8- and
-  // 16-bit types never reach the native builtin (types/small.h widens them to
-  // a 32-bit proxy word), so only the 32- and 64-bit classes exist.
-  for (std::size_t s = 0; s < kHipLoweringScopes.size(); ++s)
-  {
-    fmt::print(out, R"XXX(
-template <class _Type>
-inline constexpr bool __atomic_hip_minmax_cas_{scope}_v =
-  (_LIBCUDACXX_HIP_MINMAX_CAS_MASK
-   >> ((::cuda::std::is_floating_point<_Type>::value ? (sizeof(_Type) == 8 ? 3 : 2) : (sizeof(_Type) == 8 ? 1 : 0)) * 3 + {index}))
-  & 1;
-)XXX",
-               fmt::arg("scope", kHipLoweringScopes[s]),
-               fmt::arg("index", s));
-  }
+  out << R"XXX(
+// NOTE(HIP/AMD): targets that have no native max/min atomic (the backend emits a
+// compare-and-swap loop for them at every scope): gfx9 before gfx942 (gfx900 to
+// gfx90c, MI100 and MI200), gfx10 and gfx11. gfx942, gfx950 and gfx12 have
+// native instructions for most types and scopes and use the builtin.
+#if defined(__GFX10__) || defined(__GFX11__) \
+  || (defined(__GFX9__) && !defined(__gfx940__) && !defined(__gfx941__) && !defined(__gfx942__) \
+      && !defined(__gfx9_4_generic__) && !defined(__gfx950__))
+#  define _LIBCUDACXX_HIP_MINMAX_LIBRARY_LOOP 1
+#else
+#  define _LIBCUDACXX_HIP_MINMAX_LIBRARY_LOOP 0
+#endif
+)XXX";
 }
 
 inline void FormatHipHeader(std::ostream& out)
@@ -278,9 +126,6 @@ inline void FormatHipHeader(std::ostream& out)
 // This is an autogenerated file. Edits will be lost on the next regeneration --
 // modify {0} instead and run
 //   cmake --build <build> --target libcudacxx.atomics.codegen.hip.install
-// The fetch_max / fetch_min CAS-loop table comes from generators/hip_atomic_lowering.txt;
-// to re-probe the compiler for new targets or a new ROCm release and regenerate, run
-//   cmake --build <build> --target libcudacxx.atomics.codegen.hip.update
 // 'libcudacxx.test.atomics.codegen.hip.diff' guards against in-tree drift.
 // clang-format off
 
@@ -321,7 +166,7 @@ _CCCL_DIAG_SUPPRESS_CLANG("-Whip-deprecated-builtins")
 #define _LIBCUDACXX_HIP_ATOMIC_FINE_GRAINED [[clang::atomic(fine_grained_memory, remote_memory)]]
 )XXX",
              generator_rel);
-  FormatHipLoweringTable(out);
+  FormatHipMinMaxLoopGate(out);
   out << R"XXX(
 _CCCL_BEGIN_NAMESPACE_CUDA_STD
 
@@ -389,7 +234,6 @@ inline std::string FormatHipCheckWeak(const std::string& scope_macro, bool cas_b
 }
 
 inline void FormatHipScope(std::ostream& out,
-                           const std::string& scope_key,
                            const std::string& scope_tag,
                            const std::string& fence_func,
                            const std::string& scope_macro,
@@ -418,14 +262,14 @@ inline void FormatHipScope(std::ostream& out,
     // and floating-point add on gfx90a, or system scope on gfx942).
     //
     // fetch_max / fetch_min: where the backend would emit a CAS loop, use a
-    // library loop instead (see the lowering table above). It exchanges only
+    // library loop instead (see the gate above). It exchanges only
     // when the value changes. Release orders always end in a successful CAS,
     // since a load cannot release. Native targets keep the builtin below.
     std::string cas_loop;
     if (std::string_view(op) == "max" || std::string_view(op) == "min")
     {
       cas_loop = fmt::format(R"XXX(
-    if (__atomic_hip_minmax_cas_{scope_key}_v<_Type>) {{
+    if (_LIBCUDACXX_HIP_MINMAX_LIBRARY_LOOP) {{
         const bool __store = __memorder >= __ATOMIC_RELEASE;
         _Type __expected;
         __atomic_load_cuda(__ptr, __expected, __store ? __ATOMIC_RELAXED : __memorder, {scope_tag}{{}});
@@ -437,7 +281,6 @@ inline void FormatHipScope(std::ostream& out,
         }}
         return __expected;
     }})XXX",
-                                 fmt::arg("scope_key", scope_key),
                                  fmt::arg("scope_tag", scope_tag),
                                  fmt::arg("op", op));
     }
@@ -629,7 +472,6 @@ inline void FormatHip(std::ostream& out)
 {
   FormatHipHeader(out);
   FormatHipScope(out,
-                 /*scope_key=*/"block",
                  /*scope_tag=*/"__thread_scope_block_tag",
                  /*fence_func=*/"__threadfence_block",
                  /*scope_macro=*/"__HIP_MEMORY_SCOPE_WORKGROUP",
@@ -644,14 +486,12 @@ inline void FormatHip(std::ostream& out)
                             /*reason=*/"thread_scope_cluster is not supported on HIP "
                                        "(AMDGCN has no cluster-scope equivalent)");
   FormatHipScope(out,
-                 /*scope_key=*/"device",
                  /*scope_tag=*/"__thread_scope_device_tag",
                  /*fence_func=*/"__threadfence",
                  /*scope_macro=*/"__HIP_MEMORY_SCOPE_AGENT",
                  /*has_ptr_fetch_sub=*/true,
                  /*cas_branches_on_weak=*/false);
   FormatHipScope(out,
-                 /*scope_key=*/"system",
                  /*scope_tag=*/"__thread_scope_system_tag",
                  /*fence_func=*/"__threadfence_system",
                  /*scope_macro=*/"__HIP_MEMORY_SCOPE_SYSTEM",
