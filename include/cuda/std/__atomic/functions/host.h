@@ -228,16 +228,15 @@ inline remove_cv_t<_Tp> __atomic_fetch_max_host(_Tp* __a, _Td __val, memory_orde
 {
   _LIBCUDACXX_INT128_WARN(_Tp)
   const bool __store = __atomic_minmax_must_store(__order);
+  const auto __v     = static_cast<remove_cv_t<_Tp>>(__val);
   auto __expected    = __atomic_load_host(__a, __store ? memory_order_relaxed : __order);
-  auto __desired     = __expected > __val ? __expected : __val;
-  bool __change      = __desired == __val;
+  bool __change      = __atomic_fetch_max_changes(__expected, __v);
 
   while ((__store || __change)
          && !__atomic_compare_exchange_strong_host(
-           __a, &__expected, __change ? __desired : __expected, __order, __store ? memory_order_relaxed : __order))
+           __a, &__expected, __change ? __v : __expected, __order, __store ? memory_order_relaxed : __order))
   {
-    __desired = __expected > __val ? __expected : __val;
-    __change  = __desired == __val;
+    __change = __atomic_fetch_max_changes(__expected, __v);
   }
 
   return __expected;
@@ -248,16 +247,15 @@ inline remove_cv_t<_Tp> __atomic_fetch_min_host(_Tp* __a, _Td __val, memory_orde
 {
   _LIBCUDACXX_INT128_WARN(_Tp)
   const bool __store = __atomic_minmax_must_store(__order);
+  const auto __v     = static_cast<remove_cv_t<_Tp>>(__val);
   auto __expected    = __atomic_load_host(__a, __store ? memory_order_relaxed : __order);
-  auto __desired     = __expected < __val ? __expected : __val;
-  bool __change      = __desired == __val;
+  bool __change      = __atomic_fetch_min_changes(__expected, __v);
 
   while ((__store || __change)
          && !__atomic_compare_exchange_strong_host(
-           __a, &__expected, __change ? __desired : __expected, __order, __store ? memory_order_relaxed : __order))
+           __a, &__expected, __change ? __v : __expected, __order, __store ? memory_order_relaxed : __order))
   {
-    __desired = __expected < __val ? __expected : __val;
-    __change  = __desired == __val;
+    __change = __atomic_fetch_min_changes(__expected, __v);
   }
 
   return __expected;

@@ -80,32 +80,6 @@ _CCCL_DIAG_SUPPRESS_CLANG("-Whip-deprecated-builtins")
 
 _CCCL_BEGIN_NAMESPACE_CUDA_STD
 
-// NOTE(HIP/AMD): whether storing __val changes __cur under fetch_max / fetch_min,
-// for the library CAS loops below. Integers: __cur < __val (max), __val < __cur
-// (min). Floating point follows fmax / fmin for NaN: a NaN operand is ignored
-// and a NaN stored value is replaced. The sign of zero is not considered, so
-// -0 and +0 compare equal and the stored value is kept, as in the upstream
-// generic loop. Equal values are not written back.
-template <class _Type>
-static inline _CCCL_DEVICE bool __atomic_hip_fetch_max_changes(_Type __cur, _Type __val) {
-    if constexpr (::cuda::std::is_floating_point<_Type>::value) {
-        return __val == __val
-            && (__cur < __val || !(__cur == __cur));
-    } else {
-        return __cur < __val;
-    }
-}
-
-template <class _Type>
-static inline _CCCL_DEVICE bool __atomic_hip_fetch_min_changes(_Type __cur, _Type __val) {
-    if constexpr (::cuda::std::is_floating_point<_Type>::value) {
-        return __val == __val
-            && (__val < __cur || !(__cur == __cur));
-    } else {
-        return __val < __cur;
-    }
-}
-
 static inline _CCCL_DEVICE void __atomic_thread_fence_cuda([[maybe_unused]] int __memorder, __thread_scope_block_tag) {
     __threadfence_block();
 }
@@ -192,11 +166,11 @@ template<class _Type>
         const bool __store = __memorder >= __ATOMIC_RELEASE;
         _Type __expected;
         __atomic_load_cuda(__ptr, __expected, __store ? __ATOMIC_RELAXED : __memorder, __thread_scope_block_tag{});
-        bool __change = __atomic_hip_fetch_max_changes(__expected, __val);
+        bool __change = __atomic_fetch_max_changes(__expected, __val);
         while ((__store || __change)
                && !__atomic_compare_exchange_cuda(__ptr, &__expected, __change ? __val : __expected, true, __memorder,
                                                   __store ? __ATOMIC_RELAXED : __memorder, __thread_scope_block_tag{})) {
-            __change = __atomic_hip_fetch_max_changes(__expected, __val);
+            __change = __atomic_fetch_max_changes(__expected, __val);
         }
         return __expected;
     }
@@ -211,11 +185,11 @@ template<class _Type>
         const bool __store = __memorder >= __ATOMIC_RELEASE;
         _Type __expected;
         __atomic_load_cuda(__ptr, __expected, __store ? __ATOMIC_RELAXED : __memorder, __thread_scope_block_tag{});
-        bool __change = __atomic_hip_fetch_min_changes(__expected, __val);
+        bool __change = __atomic_fetch_min_changes(__expected, __val);
         while ((__store || __change)
                && !__atomic_compare_exchange_cuda(__ptr, &__expected, __change ? __val : __expected, true, __memorder,
                                                   __store ? __ATOMIC_RELAXED : __memorder, __thread_scope_block_tag{})) {
-            __change = __atomic_hip_fetch_min_changes(__expected, __val);
+            __change = __atomic_fetch_min_changes(__expected, __val);
         }
         return __expected;
     }
@@ -399,11 +373,11 @@ template<class _Type>
         const bool __store = __memorder >= __ATOMIC_RELEASE;
         _Type __expected;
         __atomic_load_cuda(__ptr, __expected, __store ? __ATOMIC_RELAXED : __memorder, __thread_scope_device_tag{});
-        bool __change = __atomic_hip_fetch_max_changes(__expected, __val);
+        bool __change = __atomic_fetch_max_changes(__expected, __val);
         while ((__store || __change)
                && !__atomic_compare_exchange_cuda(__ptr, &__expected, __change ? __val : __expected, true, __memorder,
                                                   __store ? __ATOMIC_RELAXED : __memorder, __thread_scope_device_tag{})) {
-            __change = __atomic_hip_fetch_max_changes(__expected, __val);
+            __change = __atomic_fetch_max_changes(__expected, __val);
         }
         return __expected;
     }
@@ -418,11 +392,11 @@ template<class _Type>
         const bool __store = __memorder >= __ATOMIC_RELEASE;
         _Type __expected;
         __atomic_load_cuda(__ptr, __expected, __store ? __ATOMIC_RELAXED : __memorder, __thread_scope_device_tag{});
-        bool __change = __atomic_hip_fetch_min_changes(__expected, __val);
+        bool __change = __atomic_fetch_min_changes(__expected, __val);
         while ((__store || __change)
                && !__atomic_compare_exchange_cuda(__ptr, &__expected, __change ? __val : __expected, true, __memorder,
                                                   __store ? __ATOMIC_RELAXED : __memorder, __thread_scope_device_tag{})) {
-            __change = __atomic_hip_fetch_min_changes(__expected, __val);
+            __change = __atomic_fetch_min_changes(__expected, __val);
         }
         return __expected;
     }
@@ -534,11 +508,11 @@ template<class _Type>
         const bool __store = __memorder >= __ATOMIC_RELEASE;
         _Type __expected;
         __atomic_load_cuda(__ptr, __expected, __store ? __ATOMIC_RELAXED : __memorder, __thread_scope_system_tag{});
-        bool __change = __atomic_hip_fetch_max_changes(__expected, __val);
+        bool __change = __atomic_fetch_max_changes(__expected, __val);
         while ((__store || __change)
                && !__atomic_compare_exchange_cuda(__ptr, &__expected, __change ? __val : __expected, true, __memorder,
                                                   __store ? __ATOMIC_RELAXED : __memorder, __thread_scope_system_tag{})) {
-            __change = __atomic_hip_fetch_max_changes(__expected, __val);
+            __change = __atomic_fetch_max_changes(__expected, __val);
         }
         return __expected;
     }
@@ -553,11 +527,11 @@ template<class _Type>
         const bool __store = __memorder >= __ATOMIC_RELEASE;
         _Type __expected;
         __atomic_load_cuda(__ptr, __expected, __store ? __ATOMIC_RELAXED : __memorder, __thread_scope_system_tag{});
-        bool __change = __atomic_hip_fetch_min_changes(__expected, __val);
+        bool __change = __atomic_fetch_min_changes(__expected, __val);
         while ((__store || __change)
                && !__atomic_compare_exchange_cuda(__ptr, &__expected, __change ? __val : __expected, true, __memorder,
                                                   __store ? __ATOMIC_RELAXED : __memorder, __thread_scope_system_tag{})) {
-            __change = __atomic_hip_fetch_min_changes(__expected, __val);
+            __change = __atomic_fetch_min_changes(__expected, __val);
         }
         return __expected;
     }

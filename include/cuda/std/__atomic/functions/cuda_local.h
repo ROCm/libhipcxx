@@ -44,6 +44,7 @@
 #endif // no system header
 
 #include <cuda/__memory/address_space.h>
+#include <cuda/std/__atomic/order.h>
 #include <cuda/std/__atomic/types/common.h>
 #include <cuda/std/cstdint>
 #include <cuda/std/cstring>
@@ -102,12 +103,12 @@ _CCCL_DEVICE_API void __cuda_fetch_local_bop_sub(volatile _Type& __atom, _Type c
 template <class _Type>
 _CCCL_DEVICE_API void __cuda_fetch_local_bop_max(volatile _Type& __atom, _Type const& __v)
 {
-  __atom = __atom < __v ? __v : __atom;
+  __atom = ::cuda::std::__atomic_fetch_max_changes<_Type>(__atom, __v) ? __v : __atom;
 }
 template <class _Type>
 _CCCL_DEVICE_API void __cuda_fetch_local_bop_min(volatile _Type& __atom, _Type const& __v)
 {
-  __atom = __v < __atom ? __v : __atom;
+  __atom = ::cuda::std::__atomic_fetch_min_changes<_Type>(__atom, __v) ? __v : __atom;
 }
 
 _CCCL_DEVICE_API inline bool __cuda_load_weak_if_local(const volatile void* __ptr, void* __ret, size_t __size)

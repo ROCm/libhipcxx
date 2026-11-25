@@ -25,9 +25,10 @@
 
 // <cuda/atomic>
 
-// On the device, floating-point fetch_max and fetch_min treat NaN like fmax / fmin, whether the target applies the
-// instruction natively or the library emulates it with a compare-exchange loop: a NaN operand is ignored and a NaN
-// stored value is replaced. The sign of zero is not specified.
+// Floating-point fetch_max and fetch_min treat NaN like fmax / fmin, on the host and on the device (global, shared and
+// local memory), whether the target applies the instruction natively or the library emulates it with a
+// compare-exchange loop: a NaN operand is ignored, a NaN stored value is replaced, and if both are NaN the result is
+// NaN. The sign of zero is not specified, only that -0 and +0 compare equal.
 
 #include <cuda/atomic>
 #include <cuda/std/cassert>
@@ -67,6 +68,23 @@ TEST_FUNC void test_order(cuda::memory_order order)
     const T old = a.fetch_min(T(1), order);
     assert(old != old);
     assert(a.load() == T(1));
+  }
+  // both NaN: the result is NaN
+  {
+    Selector<A, constructor_initializer> sel;
+    A& a = *sel.construct(nan);
+    const T old = a.fetch_max(nan, order);
+    const T now = a.load();
+    assert(old != old);
+    assert(now != now);
+  }
+  {
+    Selector<A, constructor_initializer> sel;
+    A& a = *sel.construct(nan);
+    const T old = a.fetch_min(nan, order);
+    const T now = a.load();
+    assert(old != old);
+    assert(now != now);
   }
   // a NaN operand is ignored
   {
@@ -116,9 +134,11 @@ TEST_FUNC void test_all()
 
 int main(int, char**)
 {
-  // Device only: the host implementation of fetch_max / fetch_min is a plain compare-exchange loop that does not
-  // ignore a NaN operand.
-  NV_IF_TARGET(NV_IS_DEVICE, (test_all<shared_memory_selector>(); test_all<global_memory_selector>();))
+  // The same expectations hold on the host and on the device.
+  NV_IF_ELSE_TARGET(
+    NV_IS_HOST,
+    (test_all<local_memory_selector>();),
+    (test_all<shared_memory_selector>(); test_all<global_memory_selector>(); test_all<local_memory_selector>();))
 
   return 0;
 }

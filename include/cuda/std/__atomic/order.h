@@ -21,6 +21,7 @@
 #  pragma system_header
 #endif // no system header
 
+#include <cuda/std/__type_traits/is_floating_point.h>
 #include <cuda/std/__type_traits/is_same.h>
 #include <cuda/std/__type_traits/underlying_type.h>
 
@@ -142,6 +143,36 @@ _CCCL_HOST_DEVICE_API constexpr int __atomic_failure_order_to_int(memory_order _
 _CCCL_HOST_DEVICE_API constexpr bool __atomic_minmax_must_store(memory_order __order)
 {
   return __order == memory_order_release || __order == memory_order_acq_rel || __order == memory_order_seq_cst;
+}
+
+// Whether fetch_max / fetch_min stores __val over __cur. Used by the host, the local-memory and the device
+// library loops, so that they agree. Integers: __cur < __val (max), __val < __cur (min). Floating point treats NaN
+// like fmax / fmin: a NaN operand is ignored and a NaN stored value is replaced; if both are NaN the stored NaN is
+// kept. The sign of zero is not considered: -0 and +0 compare equal and the stored value is kept.
+template <class _Tp>
+_CCCL_HOST_DEVICE_API constexpr bool __atomic_fetch_max_changes(_Tp __cur, _Tp __val)
+{
+  if constexpr (is_floating_point_v<_Tp>)
+  {
+    return __val == __val && (__cur < __val || !(__cur == __cur));
+  }
+  else
+  {
+    return __cur < __val;
+  }
+}
+
+template <class _Tp>
+_CCCL_HOST_DEVICE_API constexpr bool __atomic_fetch_min_changes(_Tp __cur, _Tp __val)
+{
+  if constexpr (is_floating_point_v<_Tp>)
+  {
+    return __val == __val && (__val < __cur || !(__cur == __cur));
+  }
+  else
+  {
+    return __val < __cur;
+  }
 }
 
 static_assert((is_same_v<underlying_type<memory_order>::type, __memory_order_underlying_t>),
