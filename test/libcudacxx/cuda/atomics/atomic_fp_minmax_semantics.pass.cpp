@@ -25,9 +25,9 @@
 
 // <cuda/atomic>
 
-// On the device, floating-point fetch_max and fetch_min follow the hardware fmax / fmin instructions, whether the
-// target applies them natively or the library emulates them with a compare-exchange loop: a NaN operand is ignored,
-// a NaN stored value is replaced, and -0 orders below +0.
+// On the device, floating-point fetch_max and fetch_min treat NaN like fmax / fmin, whether the target applies the
+// instruction natively or the library emulates it with a compare-exchange loop: a NaN operand is ignored and a NaN
+// stored value is replaced. The sign of zero is not specified.
 
 #include <cuda/atomic>
 #include <cuda/std/cassert>
@@ -36,53 +36,22 @@
 #include "cuda_space_selector.h"
 #include "test_macros.h"
 
-template <class T>
-TEST_FUNC bool is_negative_zero(T v)
-{
-  return v == T(0) && __builtin_signbit(v);
-}
-
-template <class T>
-TEST_FUNC bool is_positive_zero(T v)
-{
-  return v == T(0) && !__builtin_signbit(v);
-}
-
 template <class T, cuda::thread_scope Scope, template <typename, typename> class Selector>
 TEST_FUNC void test_order(cuda::memory_order order)
 {
-  using A            = cuda::atomic<T, Scope>;
-  const T nan        = cuda::std::numeric_limits<T>::quiet_NaN();
-  const T neg_zero   = -T(0);
-  const T pos_zero   = T(0);
+  using A          = cuda::atomic<T, Scope>;
+  const T nan      = cuda::std::numeric_limits<T>::quiet_NaN();
+  const T neg_zero = -T(0);
+  const T pos_zero = T(0);
 
-  // fetch_max: +0 replaces a stored -0
+  // +0 and -0 compare equal: the stored value is still a zero afterwards
   {
     Selector<A, constructor_initializer> sel;
     A& a = *sel.construct(neg_zero);
-    assert(is_negative_zero(a.fetch_max(pos_zero, order)));
-    assert(is_positive_zero(a.load()));
-  }
-  // fetch_max: -0 does not replace a stored +0
-  {
-    Selector<A, constructor_initializer> sel;
-    A& a = *sel.construct(pos_zero);
-    assert(is_positive_zero(a.fetch_max(neg_zero, order)));
-    assert(is_positive_zero(a.load()));
-  }
-  // fetch_min: -0 replaces a stored +0
-  {
-    Selector<A, constructor_initializer> sel;
-    A& a = *sel.construct(pos_zero);
-    assert(is_positive_zero(a.fetch_min(neg_zero, order)));
-    assert(is_negative_zero(a.load()));
-  }
-  // fetch_min: +0 does not replace a stored -0
-  {
-    Selector<A, constructor_initializer> sel;
-    A& a = *sel.construct(neg_zero);
-    assert(is_negative_zero(a.fetch_min(pos_zero, order)));
-    assert(is_negative_zero(a.load()));
+    assert(a.fetch_max(pos_zero, order) == T(0));
+    assert(a.load() == T(0));
+    assert(a.fetch_min(neg_zero, order) == T(0));
+    assert(a.load() == T(0));
   }
   // a NaN stored value is replaced
   {
@@ -148,7 +117,7 @@ TEST_FUNC void test_all()
 int main(int, char**)
 {
   // Device only: the host implementation of fetch_max / fetch_min is a plain compare-exchange loop that does not
-  // distinguish -0 from +0.
+  // ignore a NaN operand.
   NV_IF_TARGET(NV_IS_DEVICE, (test_all<shared_memory_selector>(); test_all<global_memory_selector>();))
 
   return 0;

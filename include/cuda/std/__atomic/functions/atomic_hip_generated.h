@@ -82,16 +82,15 @@ _CCCL_BEGIN_NAMESPACE_CUDA_STD
 
 // NOTE(HIP/AMD): whether storing __val changes __cur under fetch_max / fetch_min,
 // for the library CAS loops below. Integers: __cur < __val (max), __val < __cur
-// (min). Floating point follows the native fmax / fmin instruction: a NaN
-// operand is ignored, a NaN stored value is replaced, and -0 orders below +0,
-// so +0 replaces a stored -0 for max and -0 replaces a stored +0 for min. Equal
-// values of the same sign are left alone, so the loop does not write them back.
+// (min). Floating point follows fmax / fmin for NaN: a NaN operand is ignored
+// and a NaN stored value is replaced. The sign of zero is not considered, so
+// -0 and +0 compare equal and the stored value is kept, as in the upstream
+// generic loop. Equal values are not written back.
 template <class _Type>
 static inline _CCCL_DEVICE bool __atomic_hip_fetch_max_changes(_Type __cur, _Type __val) {
     if constexpr (::cuda::std::is_floating_point<_Type>::value) {
         return __val == __val
-            && (__cur < __val || !(__cur == __cur)
-                || (__cur == __val && __builtin_signbit(__cur) && !__builtin_signbit(__val)));
+            && (__cur < __val || !(__cur == __cur));
     } else {
         return __cur < __val;
     }
@@ -101,8 +100,7 @@ template <class _Type>
 static inline _CCCL_DEVICE bool __atomic_hip_fetch_min_changes(_Type __cur, _Type __val) {
     if constexpr (::cuda::std::is_floating_point<_Type>::value) {
         return __val == __val
-            && (__val < __cur || !(__cur == __cur)
-                || (__cur == __val && !__builtin_signbit(__cur) && __builtin_signbit(__val)));
+            && (__val < __cur || !(__cur == __cur));
     } else {
         return __val < __cur;
     }
