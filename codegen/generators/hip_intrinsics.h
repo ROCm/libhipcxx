@@ -183,42 +183,15 @@ _CCCL_DIAG_POP
 )XXX";
 }
 
-// Helper for the compare_exchange body: 'system' scope distinguishes weak vs
-// strong CAS via the named '__is_weak' parameter; 'block' / 'device' always
-// emit weak CAS (anonymous bool param). Returning the body fragment as a
-// string lets the compare_exchange template be ONE fmt::format call across
-// both shapes (per g26 review on PR #217). Mirrors the upstream reviewer's
-// suggested 'checkWeak()' helper verbatim.
-inline std::string FormatHipCheckWeak(const std::string& scope_macro, bool cas_branches_on_weak)
-{
-  if (cas_branches_on_weak)
-  {
-    return fmt::format(R"XXX(if(__is_weak)
-            return __hip_atomic_compare_exchange_weak(__ptr, __expected, __desired, __success_memorder, __failure_memorder, {0});
-        else
-            return __hip_atomic_compare_exchange_strong(__ptr, __expected, __desired, __success_memorder, __failure_memorder, {0});)XXX",
-                       scope_macro);
-  }
-  return fmt::format(
-    "return __hip_atomic_compare_exchange_weak(__ptr, __expected, __desired, __success_memorder, __failure_memorder, "
-    "{0});",
-    scope_macro);
-}
-
 inline void FormatHipScope(std::ostream& out,
                            const std::string& scope_tag,
                            const std::string& fence_func,
                            const std::string& scope_macro,
-                           bool has_ptr_fetch_sub,
-                           bool cas_branches_on_weak)
+                           bool has_ptr_fetch_sub)
 {
-  // CAS signature differs by scope: 'system' takes a named '__is_weak' bool;
-  // 'block' / 'device' take an anonymous bool (always-weak CAS). The static
-  // assertion message also differs ('compare_exchange_*' vs
-  // 'compare_exchange_weak') so it stays accurate in either shape.
-  const std::string cas_param       = cas_branches_on_weak ? "bool __is_weak" : "bool";
-  const std::string cas_assert_kind = cas_branches_on_weak ? "*" : "weak";
-  const std::string cas_body        = FormatHipCheckWeak(scope_macro, cas_branches_on_weak);
+  // NOTE(HIP/AMD): compare_exchange honours the weak flag at every scope. A 1-
+  // or 2-byte CAS is a CAS on the containing 32-bit word: the weak builtin
+  // fails when another byte of that word changes, the strong builtin retries.
 
   // The 6 same-shape fetch ops (and/or/xor/add/max/min) are programmatically
   // assembled as a single chunk so the giant fmt::format below substitutes
@@ -317,15 +290,18 @@ static inline _CCCL_DEVICE void __atomic_store_cuda(volatile _Type *__ptr, _Type
 }}
 
 template<class _Type>
-[[nodiscard]] static inline _CCCL_DEVICE bool __atomic_compare_exchange_cuda(volatile _Type *__ptr, _Type *__expected, const _Type __desired, {cas_param}, int __success_memorder, int __failure_memorder, {scope_tag}) {{
+[[nodiscard]] static inline _CCCL_DEVICE bool __atomic_compare_exchange_cuda(volatile _Type *__ptr, _Type *__expected, const _Type __desired, bool __is_weak, int __success_memorder, int __failure_memorder, {scope_tag}) {{
     if constexpr (sizeof(_Type) > 8) {{
         static_assert(::cuda::std::__always_false_v<_Type>,
-                      ">64-bit atomic compare_exchange is not supported on HIP (clang HIP __hip_atomic_compare_exchange_{cas_assert_kind} caps at 64-bit)");
+                      ">64-bit atomic compare_exchange is not supported on HIP (clang HIP __hip_atomic_compare_exchange_* caps at 64-bit)");
         return false;
     }} else {{
         bool __success;
         if (__cuda_compare_exchange_weak_if_local(__ptr, __expected, &__desired, &__success)) return __success;
-        {cas_body}
+        if(__is_weak)
+            return __hip_atomic_compare_exchange_weak(__ptr, __expected, __desired, __success_memorder, __failure_memorder, {scope_macro});
+        else
+            return __hip_atomic_compare_exchange_strong(__ptr, __expected, __desired, __success_memorder, __failure_memorder, {scope_macro});
     }}
 }}
 
@@ -355,9 +331,6 @@ template<class _Type>
              fmt::arg("scope_tag", scope_tag),
              fmt::arg("fence_func", fence_func),
              fmt::arg("scope_macro", scope_macro),
-             fmt::arg("cas_param", cas_param),
-             fmt::arg("cas_assert_kind", cas_assert_kind),
-             fmt::arg("cas_body", cas_body),
              fmt::arg("fetch_ops_body", fetch_ops_body),
              fmt::arg("ptr_fetch_sub", ptr_fetch_sub));
 }
@@ -447,8 +420,7 @@ inline void FormatHip(std::ostream& out)
                  /*scope_tag=*/"__thread_scope_block_tag",
                  /*fence_func=*/"__threadfence_block",
                  /*scope_macro=*/"__HIP_MEMORY_SCOPE_WORKGROUP",
-                 /*has_ptr_fetch_sub=*/false,
-                 /*cas_branches_on_weak=*/false);
+                 /*has_ptr_fetch_sub=*/false);
   // Cluster scope is HIP-unsupported (AMDGCN has no equivalent). Emit a
   // signature-matching block that static_asserts at instantiation, BEFORE
   // the device/system scopes -- ordering mirrors the upstream NV file which
@@ -461,14 +433,12 @@ inline void FormatHip(std::ostream& out)
                  /*scope_tag=*/"__thread_scope_device_tag",
                  /*fence_func=*/"__threadfence",
                  /*scope_macro=*/"__HIP_MEMORY_SCOPE_AGENT",
-                 /*has_ptr_fetch_sub=*/true,
-                 /*cas_branches_on_weak=*/false);
+                 /*has_ptr_fetch_sub=*/true);
   FormatHipScope(out,
                  /*scope_tag=*/"__thread_scope_system_tag",
                  /*fence_func=*/"__threadfence_system",
                  /*scope_macro=*/"__HIP_MEMORY_SCOPE_SYSTEM",
-                 /*has_ptr_fetch_sub=*/true,
-                 /*cas_branches_on_weak=*/true);
+                 /*has_ptr_fetch_sub=*/true);
   FormatHipFooter(out);
 }
 
