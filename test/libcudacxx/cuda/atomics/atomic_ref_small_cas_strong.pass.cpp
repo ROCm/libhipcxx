@@ -40,7 +40,7 @@ constexpr int thread_count = 256;
 constexpr int iterations   = 64;
 
 template <class T>
-struct elements
+struct alignas(4) elements
 {
   TEST_FUNC elements()
       : v{}
