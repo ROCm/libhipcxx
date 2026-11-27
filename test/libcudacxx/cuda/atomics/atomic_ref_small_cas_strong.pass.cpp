@@ -52,6 +52,7 @@ struct elements
 template <class T, cuda::thread_scope Sco, template <typename, typename> class Selector>
 TEST_DEVICE_FUNC void test()
 {
+  assert(blockDim.x == thread_count);
   Selector<elements<T>, constructor_initializer> sel;
   elements<T>& e = *sel.construct();
   cuda::atomic_ref<T, Sco> mine(e.v[threadIdx.x]);
@@ -80,7 +81,7 @@ TEST_DEVICE_FUNC void test_scopes()
 int main(int, char**)
 {
   NV_DISPATCH_TARGET(NV_IS_HOST,
-                     (cuda_thread_count = thread_count;),
+                     (cuda_thread_count = 256;),
                      NV_IS_DEVICE,
                      (test_scopes<cuda::std::uint8_t>(); test_scopes<cuda::std::uint16_t>();))
 
