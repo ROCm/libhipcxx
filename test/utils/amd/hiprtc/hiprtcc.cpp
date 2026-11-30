@@ -70,9 +70,12 @@ bool offloadArchExplicit = false;
 
 // gfx1250-strict must be listed before the shorter gfx12xx pattern. regex_match
 // requires the whole string, so gfx1250-strict would otherwise fall back to gfx90a.
+// For the same reason the feature settings of a target ID (gfx942:sramecc+:xnack-) must
+// be matched. They are dropped: builds are named and selected by processor only, as in
+// current_device_arch(), and code built without them loads in either feature mode.
 // Ignore PTX arch, only capture output version since PTX only compilation *must* be the same
-std::regex real_capture(R"((?:--offload-arch=)?(gfx1250-strict|gfx(90.|94.|95.|10..|11..|12..)))");
-std::regex virtual_capture(R"((?:--offload-arch=)?(gfx1250-strict|gfx(90.|94.|95.|10..|11..|12..)))"); // NOTE(HIP): HIP does not support virtual archs
+std::regex real_capture(R"((?:--offload-arch=)?(gfx1250-strict|gfx(90.|94.|95.|10..|11..|12..))(?::\w+[+-])*)");
+std::regex virtual_capture(R"((?:--offload-arch=)?(gfx1250-strict|gfx(90.|94.|95.|10..|11..|12..))(?::\w+[+-])*)"); // NOTE(HIP): HIP does not support virtual archs
 
 // Arch list is a set of unique pairs of strings and bools
 // e.x. { compute_arch, real_or_virtual }
