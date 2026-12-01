@@ -1,0 +1,144 @@
+// MIT License
+//
+// Copyright (c) 2026 Advanced Micro Devices, Inc.
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in all
+// copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+// SOFTWARE.
+
+// UNSUPPORTED: libcpp-has-no-threads, pre-sm-60
+// UNSUPPORTED: windows && pre-sm-70
+
+// <cuda/atomic>
+
+// Integer fetch_max and fetch_min return the previous value and store the larger (smaller) of the previous value and
+// the operand, for every width, signedness, scope and memory order, on the host and on the device (global, shared and
+// local memory). This covers the library compare-exchange loop and its early exit as well as the native instruction:
+// an operand that loses the comparison or is equal leaves the value unchanged, and the extremes of the type compare
+// correctly.
+
+#include <cuda/atomic>
+#include <cuda/std/cassert>
+#include <cuda/std/limits>
+
+#include "cuda_space_selector.h"
+#include "test_macros.h"
+
+template <class T, cuda::thread_scope Scope, template <typename, typename> class Selector>
+TEST_FUNC void test_order(cuda::memory_order order)
+{
+  using A      = cuda::atomic<T, Scope>;
+  const T lo   = cuda::std::numeric_limits<T>::min();
+  const T hi   = cuda::std::numeric_limits<T>::max();
+  const T mid  = T(hi / 2);
+  const T mid1 = T(mid + 1);
+
+  // a larger operand replaces the value, a smaller or equal one does not
+  {
+    Selector<A, constructor_initializer> sel;
+    A& a = *sel.construct(mid);
+    assert(a.fetch_max(mid1, order) == mid);
+    assert(a.load() == mid1);
+    assert(a.fetch_max(mid, order) == mid1);
+    assert(a.load() == mid1);
+    assert(a.fetch_max(mid1, order) == mid1);
+    assert(a.load() == mid1);
+  }
+  // a smaller operand replaces the value, a larger or equal one does not
+  {
+    Selector<A, constructor_initializer> sel;
+    A& a = *sel.construct(mid1);
+    assert(a.fetch_min(mid, order) == mid1);
+    assert(a.load() == mid);
+    assert(a.fetch_min(mid1, order) == mid);
+    assert(a.load() == mid);
+    assert(a.fetch_min(mid, order) == mid);
+    assert(a.load() == mid);
+  }
+  // the extremes of the type
+  {
+    Selector<A, constructor_initializer> sel;
+    A& a = *sel.construct(lo);
+    assert(a.fetch_max(lo, order) == lo);
+    assert(a.load() == lo);
+    assert(a.fetch_max(hi, order) == lo);
+    assert(a.load() == hi);
+    assert(a.fetch_max(lo, order) == hi);
+    assert(a.load() == hi);
+    assert(a.fetch_min(hi, order) == hi);
+    assert(a.load() == hi);
+    assert(a.fetch_min(lo, order) == hi);
+    assert(a.load() == lo);
+    assert(a.fetch_min(hi, order) == lo);
+    assert(a.load() == lo);
+  }
+  // signed comparison across zero; for unsigned T, T(-1) is the maximum
+  {
+    Selector<A, constructor_initializer> sel;
+    A& a = *sel.construct(T(-1));
+    assert(a.fetch_max(T(0), order) == T(-1));
+    assert(a.load() == (cuda::std::numeric_limits<T>::is_signed ? T(0) : T(-1)));
+  }
+  {
+    Selector<A, constructor_initializer> sel;
+    A& a = *sel.construct(T(1));
+    assert(a.fetch_min(T(-1), order) == T(1));
+    assert(a.load() == (cuda::std::numeric_limits<T>::is_signed ? T(-1) : T(1)));
+  }
+}
+
+template <class T, cuda::thread_scope Scope, template <typename, typename> class Selector>
+TEST_FUNC void test_scope()
+{
+  test_order<T, Scope, Selector>(cuda::memory_order_relaxed);
+  test_order<T, Scope, Selector>(cuda::memory_order_consume);
+  test_order<T, Scope, Selector>(cuda::memory_order_acquire);
+  test_order<T, Scope, Selector>(cuda::memory_order_release);
+  test_order<T, Scope, Selector>(cuda::memory_order_acq_rel);
+  test_order<T, Scope, Selector>(cuda::memory_order_seq_cst);
+}
+
+template <class T, template <typename, typename> class Selector>
+TEST_FUNC void test_type()
+{
+  test_scope<T, cuda::thread_scope_block, Selector>();
+  test_scope<T, cuda::thread_scope_device, Selector>();
+  test_scope<T, cuda::thread_scope_system, Selector>();
+}
+
+template <template <typename, typename> class Selector>
+TEST_FUNC void test_all()
+{
+  test_type<signed char, Selector>();
+  test_type<unsigned char, Selector>();
+  test_type<short, Selector>();
+  test_type<unsigned short, Selector>();
+  test_type<int, Selector>();
+  test_type<unsigned int, Selector>();
+  test_type<long long, Selector>();
+  test_type<unsigned long long, Selector>();
+}
+
+int main(int, char**)
+{
+  NV_IF_ELSE_TARGET(
+    NV_IS_HOST,
+    (test_all<local_memory_selector>();),
+    (test_all<shared_memory_selector>(); test_all<global_memory_selector>(); test_all<local_memory_selector>();))
+
+  return 0;
+}
