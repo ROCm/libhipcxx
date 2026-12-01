@@ -25,13 +25,13 @@
 
 // <cuda/atomic>
 
-// Integer fetch_max and fetch_min semantics for the 64-bit types; see atomic_int_minmax_semantics.h.
+// Integer fetch_max and fetch_min semantics for unsigned int; see atomic_int_minmax_semantics.h.
 
 #include "atomic_int_minmax_semantics.h"
 
 int main(int, char**)
 {
-  test_types<long long, unsigned long long>();
+  test_all_memory<unsigned int>();
 
   return 0;
 }

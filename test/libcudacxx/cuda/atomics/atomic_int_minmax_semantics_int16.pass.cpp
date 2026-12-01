@@ -25,13 +25,13 @@
 
 // <cuda/atomic>
 
-// Integer fetch_max and fetch_min semantics for the 16-bit types; see atomic_int_minmax_semantics.h.
+// Integer fetch_max and fetch_min semantics for short; see atomic_int_minmax_semantics.h.
 
 #include "atomic_int_minmax_semantics.h"
 
 int main(int, char**)
 {
-  test_types<short, unsigned short>();
+  test_all_memory<short>();
 
   return 0;
 }
