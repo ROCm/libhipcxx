@@ -147,6 +147,9 @@ ATOMIC_TESTER(fetch_and);
 ATOMIC_TESTER(fetch_or);
 ATOMIC_TESTER(fetch_xor);
 
+ATOMIC_TESTER(fetch_max);
+ATOMIC_TESTER(fetch_min);
+
 using basic_testers =
   tester_list<store_tester<0>,
               store_tester<-1>,
@@ -172,6 +175,19 @@ using bitwise_atomic_testers =
          fetch_and_tester<15, 8, 8>,
          fetch_and_tester<8, 13, 8>,
          fetch_xor_tester<8, 12, 4>>;
+
+/* *_tester<PreviousValue, Operand, ExpectedValue>; an operand that does not change the value is part of each run */
+using minmax_atomic_testers =
+  tester_list<store_tester<17>,
+              fetch_max_tester<17, 30, 30>,
+              fetch_max_tester<30, 12, 30>,
+              fetch_max_tester<30, 30, 30>,
+              fetch_min_tester<30, 41, 30>,
+              fetch_min_tester<30, 5, 5>,
+              fetch_min_tester<5, 5, 5>>;
+
+using signed_minmax_atomic_testers =
+  append<minmax_atomic_testers, fetch_min_tester<5, -7, -7>, fetch_max_tester<-7, -9, -7>, fetch_max_tester<-7, 3, 3>>;
 
 class big_not_lockfree_type
 {
