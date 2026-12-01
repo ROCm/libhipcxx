@@ -45,6 +45,8 @@
 #   CMAKE_VERSION           Version of the cmake package to install into the
 #                           venv this script builds, which also supplies ctest.
 #   LIBHIPCXX_LIT_VERSION   lit version for that venv.
+#   HSA_HOTSWAP_ENABLE      Default 0.
+#   HSA_DISABLE_GFX12_STRICT  Default 0.
 #   ROCM_PATH
 
 set -xeu
@@ -96,6 +98,9 @@ if [ -n "${CMAKE_VERSION:-}" ]; then
   pip3 install "cmake==${CMAKE_VERSION}" "lit==${LIBHIPCXX_LIT_VERSION}" ninja psutil
 fi
 cmake --version && ctest --version
+
+export HSA_HOTSWAP_ENABLE="${HSA_HOTSWAP_ENABLE:-0}"
+export HSA_DISABLE_GFX12_STRICT="${HSA_DISABLE_GFX12_STRICT:-0}"
 
 if [ "${LIBHIPCXX_DETECT_ARCH:-false}" == "true" ]; then
   # Match on ^gfx rather than taking the last line: a bare `| tail -n1` returns tail's
