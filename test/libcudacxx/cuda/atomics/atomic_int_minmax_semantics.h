@@ -20,16 +20,17 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
-// UNSUPPORTED: libcpp-has-no-threads, pre-sm-60
-// UNSUPPORTED: windows && pre-sm-70
-
-// <cuda/atomic>
-
 // Integer fetch_max and fetch_min return the previous value and store the larger (smaller) of the previous value and
 // the operand, for every width, signedness, scope and memory order, on the host and on the device (global, shared and
 // local memory). This covers the library compare-exchange loop and its early exit as well as the native instruction:
 // an operand that loses the comparison or is equal leaves the value unchanged, and the extremes of the type compare
 // correctly.
+//
+// The tests are split by width into atomic_int_minmax_semantics_<width>bit.pass.cpp; one file for every type exceeds
+// the lit compile timeout when built for several offload architectures.
+
+#ifndef ATOMIC_INT_MINMAX_SEMANTICS_H
+#define ATOMIC_INT_MINMAX_SEMANTICS_H
 
 #include <cuda/atomic>
 #include <cuda/std/cassert>
@@ -120,25 +121,17 @@ TEST_FUNC void test_type()
   test_scope<T, cuda::thread_scope_system, Selector>();
 }
 
-template <template <typename, typename> class Selector>
-TEST_FUNC void test_all()
-{
-  test_type<signed char, Selector>();
-  test_type<unsigned char, Selector>();
-  test_type<short, Selector>();
-  test_type<unsigned short, Selector>();
-  test_type<int, Selector>();
-  test_type<unsigned int, Selector>();
-  test_type<long long, Selector>();
-  test_type<unsigned long long, Selector>();
-}
-
-int main(int, char**)
+template <class Signed, class Unsigned>
+TEST_FUNC void test_types()
 {
   NV_IF_ELSE_TARGET(
     NV_IS_HOST,
-    (test_all<local_memory_selector>();),
-    (test_all<shared_memory_selector>(); test_all<global_memory_selector>(); test_all<local_memory_selector>();))
-
-  return 0;
+    (test_type<Signed, local_memory_selector>(); test_type<Unsigned, local_memory_selector>();),
+    (test_type<Signed, shared_memory_selector>(); test_type<Unsigned, shared_memory_selector>();
+     test_type<Signed, global_memory_selector>();
+     test_type<Unsigned, global_memory_selector>();
+     test_type<Signed, local_memory_selector>();
+     test_type<Unsigned, local_memory_selector>();))
 }
+
+#endif // ATOMIC_INT_MINMAX_SEMANTICS_H
