@@ -47,6 +47,7 @@
 #   LIBHIPCXX_LIT_VERSION   lit version for that venv.
 #   HSA_HOTSWAP_ENABLE      Default 0.
 #   HSA_DISABLE_GFX12_STRICT  Default 0.
+#   ROCR_VISIBLE_DEVICES    Unset when it hides every GPU; see the note below.
 #   ROCM_PATH
 
 set -xeu
@@ -101,6 +102,17 @@ cmake --version && ctest --version
 
 export HSA_HOTSWAP_ENABLE="${HSA_HOTSWAP_ENABLE:-0}"
 export HSA_DISABLE_GFX12_STRICT="${HSA_DISABLE_GFX12_STRICT:-0}"
+
+# NOTE: The CI job scheduler can export the GPU's host index in
+# ROCR_VISIBLE_DEVICES, but the container exposes only the allocated GPU, as
+# index 0. Any other index hides every GPU from the runtime (hipErrorNoDevice).
+# Drop the variable only when it hides every GPU that would be visible without
+# it.
+has_gpu() { "$@" rocminfo 2>/dev/null | grep -qE '^\s+Name:\s+gfx[0-9a-f]+'; }
+if [ -n "${ROCR_VISIBLE_DEVICES:-}" ] && ! has_gpu env && has_gpu env -u ROCR_VISIBLE_DEVICES; then
+  echo "ROCR_VISIBLE_DEVICES=${ROCR_VISIBLE_DEVICES} hides every GPU in this container; unsetting it"
+  unset ROCR_VISIBLE_DEVICES
+fi
 
 if [ "${LIBHIPCXX_DETECT_ARCH:-false}" == "true" ]; then
   # Match on ^gfx rather than taking the last line: a bare `| tail -n1` returns tail's
