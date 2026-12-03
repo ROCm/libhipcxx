@@ -45,6 +45,7 @@
 // cuda_runtime_api needs to come first
 #endif // !__HIP_PLATFORM_AMD__
 
+#include <cuda/__device/device_ref.h>
 #include <cuda/__runtime/api_wrapper.h>
 #include <cuda/__runtime/ensure_current_context.h>
 #include <cuda/__stream/stream_ref.h>
@@ -52,6 +53,8 @@
 #include <cuda/std/utility>
 
 #include <new> // IWYU pragma: keep (needed for placement new)
+#include <string>
+#include <vector>
 
 #include "test_macros.h"
 
@@ -225,6 +228,42 @@ void launch_kernel_single_thread(cuda::stream_ref stream, Fn fn, Args... args)
   cuda::__ensure_current_context guard(stream);
   kernel_launcher<<<1, 1, 0, stream.get()>>>(fn, args...);
   assert(hipGetLastError() == hipSuccess);
+}
+// Peers of 'dev' that can run the kernels of this test binary.
+//
+// cuda::device_ref::peers() reports every device that has peer *memory* access
+// to 'dev', whatever its architecture. A test that launches a kernel on a
+// stream of a peer needs a device the binary has code for. On a node with an
+// iGPU next to the GPU under test (e.g. a gfx1036 Ryzen iGPU next to an
+// MI300X, gfx942) a launch on the iGPU stream fails in hipGetFuncBySymbol with
+// hipErrorInvalidDeviceFunction (98): the binary holds no code object for it.
+//
+// On HIP this keeps the peers with the same base architecture as 'dev' (the
+// gcnArchName without target features such as ":sramecc+:xnack-"). Elsewhere
+// all peers are returned.
+inline std::vector<cuda::device_ref> peers_compatible_for_kernel_launch(cuda::device_ref dev)
+{
+  const auto peers = dev.peers();
+  std::vector<cuda::device_ref> result;
+#if defined(__HIP_PLATFORM_AMD__)
+  auto base_arch = [](cuda::device_ref d) {
+    hipDeviceProp_t prop{};
+    _CCCL_TRY_CUDA_API(::hipGetDeviceProperties, "failed to query device properties", &prop, d.get());
+    std::string arch{prop.gcnArchName};
+    return arch.substr(0, arch.find(':'));
+  };
+  const auto dev_arch = base_arch(dev);
+  for (auto peer : peers)
+  {
+    if (base_arch(peer) == dev_arch)
+    {
+      result.push_back(peer);
+    }
+  }
+#else // ^^^ __HIP_PLATFORM_AMD__ ^^^ / vvv !__HIP_PLATFORM_AMD__ vvv
+  result.assign(peers.begin(), peers.end());
+#endif // !__HIP_PLATFORM_AMD__
+  return result;
 }
 } // namespace test
 } // namespace

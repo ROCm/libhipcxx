@@ -411,7 +411,7 @@ C2H_CCCLRT_TEST("Async memory resource access", "")
 {
   if (cuda::devices.size() > 1)
   {
-    auto peers = cuda::devices[0].peers();
+    auto peers = test::peers_compatible_for_kernel_launch(cuda::devices[0]);
     if (peers.size() > 0)
     {
       cuda::device_memory_pool pool{cuda::devices[0]};
