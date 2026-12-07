@@ -39,8 +39,8 @@ Provided functionalities
 
 Random number engines:
 
-- `cuda::std::minstd_rand0 <https://en.cppreference.com/w/cpp/numeric/random/minstd_rand0>`_
-- `cuda::std::minstd_rand <https://en.cppreference.com/w/cpp/numeric/random/minstd_rand>`_
+- `cuda::std::minstd_rand0 <https://en.cppreference.com/cpp/numeric/random>`_
+- `cuda::std::minstd_rand <https://en.cppreference.com/cpp/numeric/random>`_
 - C++26 `cuda::std::philox4x32 <https://en.cppreference.com/w/cpp/numeric/random/philox_engine.html>`_ - available from C++17 onwards
 - C++26 `cuda::std::philox4x64 <https://en.cppreference.com/w/cpp/numeric/random/philox_engine.html>`_ - available from C++17 onwards
 
